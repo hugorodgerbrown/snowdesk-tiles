@@ -116,8 +116,8 @@ MAX_ZOOM = 14
 
 TILE_PIXELS = 256
 
-#: Slope step width in degrees (``band`` in code and tiles.json until the
-#: rename; see the pipeline's docs/ontology.yaml). 30, 35 and 40 — the
+#: Slope step width in degrees (``band`` in code and tiles.json until
+#: SNOW-1599; see the pipeline's docs/ontology.yaml). 30, 35 and 40 — the
 #: thresholds avalanche terrain is reasoned about in — are all step edges.
 BAND_DEG = 5
 #: Bands 0..17. 90 / 5 is 18, but only a vertical wall reaches 90 degrees, so

@@ -21,7 +21,7 @@ The domain words used here (slope step, slope class, supported area…) are
 defined once, for both repos, in the pipeline's
 [`docs/ontology.yaml`](https://github.com/hugorodgerbrown/snowdesk-data-pipeline/blob/main/docs/ontology.yaml).
 A **slope step** is a 5° bucket of slope angle (0..17); the code and
-`tiles.json` still call it `band` until the rename ticket lands. In the
+`tiles.json` still call it `band` until SNOW-1599 lands. In the
 pipeline a *slope band* is something else: a run of track segments.
 
 The Django side (the `OPENFREEMAP_STYLE_URL` env var and the CSP `connect-src`
