@@ -6,7 +6,7 @@ at a time. That is the right shape for scoring a route, and the wrong one for
 the browser: drawing a route's slope under the cursor, or shading the ground
 around it, needs the answer for every pixel on screen at once, and no client is
 going to fetch a 133 kB Int16 tile and run a slope kernel per pixel to get it.
-So this tileset precomputes the answer — height, slope band and aspect octant —
+So this tileset precomputes the answer — height, slope step and aspect octant —
 for every 5 m cell, warps it to Web Mercator, and publishes it as ordinary
 256 px PNG map tiles at z12-14 that MapLibre and a canvas can both read.
 
@@ -116,8 +116,9 @@ MAX_ZOOM = 14
 
 TILE_PIXELS = 256
 
-#: Slope band width in degrees. 30, 35 and 40 — the thresholds avalanche terrain
-#: is reasoned about in — are all band edges.
+#: Slope step width in degrees (``band`` in code and tiles.json until the
+#: rename; see the pipeline's docs/ontology.yaml). 30, 35 and 40 — the
+#: thresholds avalanche terrain is reasoned about in — are all step edges.
 BAND_DEG = 5
 #: Bands 0..17. 90 / 5 is 18, but only a vertical wall reaches 90 degrees, so
 #: the last band is folded down to 17 rather than given a code of its own.
@@ -247,7 +248,7 @@ def octant_index(aspect_deg: float | None) -> int | None:
 
 
 def band_for(angle_deg: float) -> int:
-    """Return the 5-degree slope band an angle falls in, 0..17.
+    """Return the 5-degree slope step an angle falls in, 0..17.
 
     Floor, so a band is half-open: 30.0 is in the 30-35 band, 29.999 in 25-30.
     That is the reading a threshold needs — "30 degrees and over" starts at 30.
