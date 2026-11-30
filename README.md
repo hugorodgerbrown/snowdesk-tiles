@@ -13,9 +13,16 @@ The same origin also serves a **terrain elevation grid** — Int16 heights on a
 5 m grid, sampled per point by Django rather than rendered by MapLibre
 ([SNOW-908](https://linear.app/hugorodgerbrown/issue/SNOW-908)). It is a
 separate, one-off pipeline with its own section at the bottom, and so is the
-**terrain-class tileset** derived from it — height, slope band and aspect
+**terrain-class tileset** derived from it — height, slope step and aspect
 octant per pixel, as PNG map tiles the browser reads
 ([SNOW-987](https://linear.app/hugorodgerbrown/issue/SNOW-987)).
+
+The domain words used here (slope step, slope class, supported area…) are
+defined once, for both repos, in the pipeline's
+[`docs/ontology.yaml`](https://github.com/hugorodgerbrown/snowdesk-data-pipeline/blob/main/docs/ontology.yaml).
+A **slope step** is a 5° bucket of slope angle (0..17); the code and
+`tiles.json` still call it `band` until SNOW-1599 lands. In the
+pipeline a *slope band* is something else: a run of track segments.
 
 The Django side (the `OPENFREEMAP_STYLE_URL` env var and the CSP `connect-src`
 entry) lives in `snowdesk-data-pipeline` under SNOW-242.
