@@ -285,6 +285,28 @@ fi
 : "${IMMUTABLE_CACHE:=public, max-age=31536000, immutable}"
 : "${STYLE_CACHE:=public, max-age=3600}"
 
+# --- Offline OpenStreetMap backup -------------------------------------------
+#
+# A dated snapshot of the raw OSM data for the Alps, plus the layers Snowdesk
+# reads from it (places, lifts, ski areas, pistes, summits, huts, getting
+# there), kept on a local disk outside git. Nothing is published to R2. See
+# "The offline OpenStreetMap backup" in the README.
+#
+# Geofabrik's Alps extract: the whole Alpine arc in CH, AT, IT and FR, plus DE,
+# SI and LI, about 2.3 GB, updated daily, on a fast CDN with no rate limit.
+# Overpass, the alternative, resets long queries and is unreachable from the
+# cloud sessions.
+: "${OSM_SOURCE_ORIGIN:=https://download.geofabrik.de}"
+: "${OSM_EXTRACT:=europe/alps}"
+
+# Where the snapshots live: one <date>/ directory per run. On the build
+# machine's own disk, never in the repo.
+: "${OSM_BACKUP_DIR:=${HOME}/Data/snowdesk/osm}"
+
+# Free space the run insists on before it starts, in GB: the download, the
+# filtered copy and the layers, with room to spare.
+: "${OSM_MIN_FREE_GB:=8}"
+
 export TILES_ORIGIN R2_BUCKET PMTILES_NAME PLANETILER_AREA PLANETILER_VERSION
 export PLANETILER_MEMORY UPSTREAM_ORIGIN UPSTREAM_STYLE_URL DIST_DIR
 export IMMUTABLE_CACHE STYLE_CACHE TILE_PATH TILE_VERSION PLANETILER_BOUNDS
@@ -296,3 +318,4 @@ export TERRAIN_MAPTERHORN_COVERAGE TERRAIN_REFERENCE_VERSION TERRAIN_COMPARE_SEE
 export TERRAIN_CLASS_VERSION TERRAIN_CLASS_DIR TERRAIN_CLASS_WORK_DIR
 export TERRAIN_CLASS_MIN_ZOOM TERRAIN_CLASS_MAX_ZOOM
 export DEM_SOURCE_ORIGIN DEM_AREA DEM_MAX_ZOOM DEM_DIR DEM_DOWNLOAD_THREADS
+export OSM_SOURCE_ORIGIN OSM_EXTRACT OSM_BACKUP_DIR OSM_MIN_FREE_GB

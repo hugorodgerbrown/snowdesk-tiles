@@ -58,6 +58,8 @@ entry) lives in `snowdesk-data-pipeline` under SNOW-242.
 | `dem/supported-area.geojson` | Snowdesk's supported area, from the pipeline's `export_supported_area`. What the elevation copy is clipped to. |
 | `scripts/dem_archives.py` | Picks the Mapterhorn archives the area touches, writes the copy's `manifest.json`, and turns a point into a tile. |
 | `scripts/build-dem.sh` | `pmtiles extract --region` from Mapterhorn → `dist/dem/<version>/`. On a VM; ~80 GB free. |
+| `scripts/build-osm-backup.sh` | Takes a dated offline snapshot of Geofabrik's Alps extract, plus the Snowdesk layers cut from it, on a local disk. Not published. |
+| `scripts/osm_layers.py` | The layers the OSM backup keeps (osmium filter expressions), its MD5 check and its manifest. |
 | `scripts/verify.sh` | Acceptance checks against the live origin. |
 | `scripts/verify_points.json` | The summits, seam profiles and absent ground `verify.sh` checks the terrain grid against outside Switzerland. |
 | `worker/` | Worker serving XYZ tiles, and the CORS allowlist (`ALLOWED_ORIGINS`). `npm test` runs its routing tests. |
@@ -1004,6 +1006,59 @@ Mapterhorn compiles its tiles from many open elevation sources, each with its
 own terms, and lists them at <https://mapterhorn.com/attribution>. The 3-D map
 already credits `© Mapterhorn` with that link; a copy changes where the bytes
 come from, not whose data they are.
+
+## The offline OpenStreetMap backup
+
+A dated copy of the OpenStreetMap data Snowdesk reads, kept on a local disk
+so that work on places, lifts, huts and summits never waits on Overpass.
+Overpass resets long queries, its mirrors are slower still, and cloud
+sessions cannot reach it at all. Nothing here is published to R2.
+
+```bash
+brew install osmium-tool        # once
+./scripts/build-osm-backup.sh   # snapshot named after today
+```
+
+Each run writes `${OSM_BACKUP_DIR}/<date>/` (default `~/Data/snowdesk/osm/`):
+
+| File | Holds |
+|------|-------|
+| `alps-latest.osm.pbf` | Geofabrik's `europe/alps` extract, whole: CH, AT, IT and FR's Alps, plus DE, SI and LI. About 2.3 GB. **This is the backup**: every tag, so a question nobody has asked yet can still be answered from it. |
+| `snowdesk-filtered.osm.pbf` | Every layer below, in one small file, for re-filtering fast. |
+| `layers/<name>.geojson` | One GeoJSON per layer, from `osmium export`. |
+| `manifest.json` | The source URL, the OSM replication timestamp (how fresh the data is), each file's size and SHA-256, and each layer's expressions and feature count. |
+
+The layers are defined once, in `scripts/osm_layers.py`:
+
+| Layer | OSM tags |
+|-------|----------|
+| `places` | `place=city,town,village,hamlet,locality,isolated_dwelling` |
+| `lifts` | every `aerialway=*`, lines and stations |
+| `ski-areas` | `landuse=winter_sports`, `site=piste` relations |
+| `pistes` | every `piste:type=*` (skitour included), `route=ski,piste` |
+| `summits` | `natural=peak,saddle,volcano`, `mountain_pass=yes` |
+| `glaciers` | `natural=glacier` |
+| `ridges` | `natural=ridge,arete` |
+| `huts` | `tourism=alpine_hut,wilderness_hut`, `amenity=shelter` |
+| `getting-there` | `railway=station,halt`, `public_transport=station`, `amenity=bus_station`, `amenity=parking` |
+
+A layer is cheap to add: one entry in `LAYERS`, then a rerun. The raw
+extract is kept, so the run redoes only the filtering. Route relations
+(`route=ski`) stay in the filtered `.pbf` but not in the GeoJSON, because
+`osmium export` writes only multipolygon relations.
+
+**Checks.** The download is compared with the MD5 file Geofabrik publishes
+beside it, into a `.part` file that is renamed only once it matches. A dead
+run resumes where it stopped. If Geofabrik publishes a new extract
+mid-download, the checksum fails: delete the `.part` file and run again.
+The run refuses to start with less than `OSM_MIN_FREE_GB` (default 8) free.
+
+**Refreshing.** Twice a year: before the season (November) and mid-season
+(February). Keep the last two snapshots and delete older ones by hand.
+
+**Licence.** OSM data is ODbL. The attribution line is in every
+`manifest.json`, and anything derived from a snapshot that is shown to users
+has to credit © OpenStreetMap contributors.
 
 ## Development
 
