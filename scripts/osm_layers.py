@@ -10,6 +10,7 @@ Stdlib only, like the rest of the build tooling::
 
     python3 scripts/osm_layers.py names
     python3 scripts/osm_layers.py expressions [LAYER]
+    python3 scripts/osm_layers.py export-config
     python3 scripts/osm_layers.py verify-md5 FILE MD5_FILE
     python3 scripts/osm_layers.py manifest SNAPSHOT_DIR SOURCE_URL TIMESTAMP
 
@@ -60,6 +61,33 @@ LAYERS: dict[str, tuple[str, ...]] = {
         "nwr/amenity=bus_station",
         "nwr/amenity=parking",
     ),
+}
+
+
+# osmium export's config. With none, every closed way is written twice, as a
+# line and as a polygon. These say which closed ways are which: a car park, a
+# hut or a glacier is an area; a lift, a ridge or a piste is a line, unless it
+# carries area=yes. A closed way neither list names is not exported as either,
+# so every layer's area tags must be named here.
+EXPORT_CONFIG: dict[str, Any] = {
+    "area_tags": [
+        "area=yes",
+        "amenity",
+        "landuse",
+        "natural=glacier",
+        "place",
+        "public_transport",
+        "railway",
+        "site",
+        "tourism",
+    ],
+    "linear_tags": [
+        "aerialway",
+        "natural=ridge",
+        "natural=arete",
+        "piste:type",
+        "route",
+    ],
 }
 
 
@@ -145,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("names", help="print the layer names, one per line")
+    commands.add_parser("export-config", help="print osmium export's config")
     exprs = commands.add_parser("expressions", help="print filter expressions")
     exprs.add_argument("layer", nargs="?", choices=list(LAYERS))
     md5 = commands.add_parser("verify-md5", help="check a download's checksum")
@@ -160,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(LAYERS))
     elif args.command == "expressions":
         print("\n".join(expressions(args.layer)))
+    elif args.command == "export-config":
+        print(json.dumps(EXPORT_CONFIG, indent=2))
     elif args.command == "verify-md5":
         if not verify_md5(args.file, args.md5_file):
             print(f"error: {args.file} does not match {args.md5_file}", file=sys.stderr)

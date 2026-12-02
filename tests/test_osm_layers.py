@@ -6,7 +6,8 @@ the MD5 check reads Geofabrik's md5sum format; the manifest records the source,
 the OSM timestamp, the attribution, a SHA-256 per file and a feature count per
 layer. With osmium installed, the script is run end to end against a tiny
 extract served over file://: it keeps the hut, the peak, the village and the
-lift and drops the bakery, and a second run keeps the download it already has.
+lift, drops the bakery and the gate on a car park's outline, and a second run
+keeps the download it already has after Geofabrik's checksum has moved on.
 """
 
 from __future__ import annotations
@@ -98,6 +99,11 @@ FIXTURE = """<?xml version="1.0" encoding="UTF-8"?>
  <node id="5" version="1" lat="46.04" lon="7.04">
   <tag k="tourism" v="alpine_hut"/><tag k="name" v="Cabane du Mont Fort"/></node>
  <node id="6" version="1" lat="46.05" lon="7.05"><tag k="shop" v="bakery"/></node>
+ <node id="7" version="1" lat="46.06" lon="7.06"><tag k="barrier" v="gate"/></node>
+ <node id="8" version="1" lat="46.06" lon="7.07"/>
+ <node id="9" version="1" lat="46.07" lon="7.07"/>
+ <way id="11" version="1"><nd ref="7"/><nd ref="8"/><nd ref="9"/><nd ref="7"/>
+  <tag k="amenity" v="parking"/></way>
  <way id="10" version="1"><nd ref="3"/><nd ref="4"/>
   <tag k="aerialway" v="gondola"/></way>
 </osm>
@@ -142,6 +148,8 @@ def test_script_end_to_end(tmp_path: Path) -> None:
     assert counts["summits"] == 1
     assert counts["huts"] == 1
     assert counts["lifts"] == 3
+    # The car park, not the gate on its outline.
+    assert counts["getting-there"] == 1
     every = [
         feature["properties"]
         for name in osm_layers.LAYERS
@@ -150,8 +158,23 @@ def test_script_end_to_end(tmp_path: Path) -> None:
         )["features"]
     ]
     assert not any(props.get("shop") == "bakery" for props in every)
+    assert not any(props.get("barrier") for props in every)
+
+    # Geofabrik moves on to the next day's extract; the snapshot keeps its own.
+    (source / "alps-latest.osm.pbf.md5").write_text(f"{'0' * 32}  {pbf.name}\n")
 
     again = subprocess.run(  # noqa: S603
         script, env=env, check=True, capture_output=True, text=True
     )
     assert "already downloaded and matches" in again.stdout
+
+
+def test_every_way_layer_is_named_in_the_export_config() -> None:
+    """A closed way neither list names is silently dropped from the GeoJSON."""
+    config = osm_layers.EXPORT_CONFIG
+    keys = {tag.split("=")[0] for tag in config["area_tags"] + config["linear_tags"]}
+    for name, expressions in osm_layers.LAYERS.items():
+        for expression in expressions:
+            types, tag = expression.split("/", 1)
+            if "w" in types or "r" in types:
+                assert tag.split("=")[0] in keys, (name, expression)

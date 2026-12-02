@@ -13,7 +13,8 @@
 #
 # The download is checked against the MD5 Geofabrik publishes beside it, and
 # resumes: a run that dies part-way picks up where it stopped, and a finished
-# download already in the snapshot is kept. The filtering takes minutes and is
+# download already in the snapshot is kept, checked against the checksum saved
+# with it, so rerunning a snapshot never swaps in a newer day's extract. The filtering takes minutes and is
 # always redone.
 #
 # Nothing here touches R2 or the repo. Run it on a machine with the disk to
@@ -62,12 +63,15 @@ raw_name="$(basename "$OSM_EXTRACT")-latest.osm.pbf"
 raw="${snapshot}/${raw_name}"
 source_url="${OSM_SOURCE_ORIGIN}/${OSM_EXTRACT}-latest.osm.pbf"
 
-log "==> checksum ${source_url}.md5"
-curl -fsSL --retry 5 "${source_url}.md5" -o "${raw}.md5"
-
-if [ -s "$raw" ] && python3 scripts/osm_layers.py verify-md5 "$raw" "${raw}.md5"; then
+# A finished download is checked against the checksum saved with it, never
+# against Geofabrik's current one: rerunning an old snapshot must not replace
+# its data with a newer day's, and needs no network.
+if [ -s "$raw" ] && [ -s "${raw}.md5" ] \
+    && python3 scripts/osm_layers.py verify-md5 "$raw" "${raw}.md5"; then
     log "    ${raw_name}: already downloaded and matches — keeping it"
 else
+    log "==> checksum ${source_url}.md5"
+    curl -fsSL --retry 5 "${source_url}.md5" -o "${raw}.md5"
     log "==> downloading ${raw_name}"
     # Into a .part file, resumed with -C -, and renamed only once the checksum
     # matches, so a half download is never mistaken for a finished one.
@@ -93,11 +97,15 @@ read_lines python3 scripts/osm_layers.py names
 layer_names=("${lines[@]}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+python3 scripts/osm_layers.py export-config >"${work}/export.json"
 for name in "${layer_names[@]}"; do
     read_lines python3 scripts/osm_layers.py expressions "$name"
     # From the filtered copy, not the raw extract: a tenth of the reading.
-    osmium tags-filter --overwrite "$filtered" "${lines[@]}" -o "${work}/${name}.osm.pbf"
-    osmium export --overwrite -f geojson "${work}/${name}.osm.pbf" \
+    # --remove-tags strips the objects kept only to complete a way or relation
+    # (a gate on a car park's outline), so they export as geometry, not as
+    # features of this layer.
+    osmium tags-filter --overwrite --remove-tags "$filtered" "${lines[@]}" -o "${work}/${name}.osm.pbf"
+    osmium export --overwrite -f geojson -c "${work}/export.json" "${work}/${name}.osm.pbf" \
         -o "${snapshot}/layers/${name}.geojson" 2>&1 | stamp_lines
     logf '    %-14s %s' "$name" "$(du -h "${snapshot}/layers/${name}.geojson" | cut -f1)"
 done
