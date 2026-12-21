@@ -353,6 +353,22 @@ def test_a_partial_build_writes_no_descriptor(tmp_path: Path) -> None:
     assert sorted(out.rglob("*.png"))
 
 
+def test_a_cut_that_stops_part_way_leaves_no_descriptor(tmp_path: Path) -> None:
+    out = run_main(tmp_path, [12, 13, 14])
+    assert (out / "tiles.json").exists()
+    # The last zoom's raster is cut short, so the rerun stops after z12 and z13
+    # and must not leave the last build's descriptor beside their tiles.
+    (tmp_path / "work" / raster_name(14)).write_bytes(b"\0" * 16)
+    args = ["--work", str(tmp_path / "work"), "--out", str(out)]
+    args += ["--manifest", str(tmp_path / "manifest.json")]
+
+    with pytest.raises(ValueError, match="RGBA raster"):
+        main([*args, "--zooms", "12", "13", "14"])
+
+    assert sorted(out.rglob("*.png"))
+    assert not (out / "tiles.json").exists()
+
+
 def test_a_rebuild_drops_a_tile_that_became_empty(tmp_path: Path) -> None:
     out = run_main(tmp_path, [12, 13, 14])
     stale = out / "12" / "999999" / "0.png"

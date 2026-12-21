@@ -357,6 +357,10 @@ def main(argv: list[str] | None = None) -> int:
     west, south, east, north = (float(value) for value in manifest["bbox"])
     bbox = [west, south, east, north]
     out = Path(args.out)
+    # Dropped before the first tile is cut and written again only at the end,
+    # so a cut that stops part way leaves no descriptor, and upload.sh refuses
+    # to publish the half-cut directory.
+    (out / "tiles.json").unlink(missing_ok=True)
     levels = []
     for zoom in args.zooms:
         # The extent is recomputed from the manifest rather than passed in, by
