@@ -254,6 +254,22 @@ def test_a_partial_build_writes_no_tiles_json(tmp_path: Path) -> None:
     assert not (out / "tiles.json").exists()
 
 
+def test_a_cut_that_stops_part_way_leaves_no_tiles_json(tmp_path: Path) -> None:
+    out = run_main(tmp_path, [12, 13, 14])
+    assert (out / "tiles.json").exists()
+    # The last zoom's raster is cut short, so the rerun stops after z12 and z13
+    # and must not leave the last build's descriptor beside their tiles.
+    (tmp_path / "work" / raster_name(14)).write_bytes(b"\0" * 10)
+    args = ["--work", str(tmp_path / "work")]
+    args += ["--outline", str(tmp_path / "outline.geojson"), "--out", str(out)]
+
+    with pytest.raises(ValueError, match="grey-and-alpha"):
+        main([*args, "--zooms", "12", "13", "14"])
+
+    assert tile_path(out, DATA_TILE).exists()
+    assert not (out / "tiles.json").exists()
+
+
 def test_a_rebuild_drops_tiles_it_no_longer_writes(tmp_path: Path) -> None:
     stale = tile_path(tmp_path / "out", FOREIGN_TILE)
     stale.parent.mkdir(parents=True)

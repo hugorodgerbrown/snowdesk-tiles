@@ -249,6 +249,10 @@ def main(argv: list[str] | None = None) -> int:
     outline = read_outline(Path(args.outline))
     bbox = list(lonlat_bbox(outline))
     out = Path(args.out)
+    # Dropped before the first tile is cut and written again only at the end,
+    # so a cut that stops part way leaves no descriptor, and upload.sh refuses
+    # to publish the half-cut directory.
+    (out / "tiles.json").unlink(missing_ok=True)
     levels = []
     for zoom in args.zooms:
         # The same function gave gdalwarp its -te and -ts, so the pixel grid
