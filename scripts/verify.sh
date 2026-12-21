@@ -517,6 +517,113 @@ print(json.dumps({k: doc.get(k) for k in ["minzoom", "maxzoom", "tile_size",
         "$(status "${class_url}/${z}/${x}/${y}.png")"
 fi
 
+# --- Terrain-MSA tiles (SNOW-1722) -------------------------------------------
+#
+# The class tiles' checks, for a value rather than a class: the published
+# contract against terrain_msa.py, every pixel of three Swiss tiles decoded,
+# and the probed pixel against the 85th percentile recomputed from the *live
+# elevation tiles* — 208 slopes through the scalar kernel — so the MSA tiles
+# are checked against the grid SNOW-917 samples, not against themselves.
+#
+# Then the border, which nothing else shows: a tile across it near Chiasso
+# holds no data on its Italian side, and ground with no Swiss value at all —
+# Chamonix, Innsbruck, Vaduz (Liechtenstein is not in the outline) — has no
+# tile, so it answers 204, never gentle ground.
+#
+# TERRAIN_MSA=0 skips the section, for publishing anything else before the MSA
+# tiles have ever been built. It is not a way past a failure.
+if [ "${TERRAIN_MSA:-1}" != "1" ]; then
+    echo
+    log "  skip  terrain-MSA checks (TERRAIN_MSA=0)"
+else
+    echo
+    msa_url="${TILES_ORIGIN}/terrain-msa/${TERRAIN_MSA_VERSION}"
+    terrain_url="${TILES_ORIGIN}/terrain/${TERRAIN_VERSION}"
+
+    check "terrain-msa descriptor responds" 200 "$(status "${msa_url}/tiles.json")"
+    check "terrain-msa descriptor is json" "application/json" \
+        "$(content_type "${msa_url}/tiles.json")"
+
+    msa_contract() {
+        "$python" -c '
+import json, sys
+doc = json.load(sys.stdin)
+print(json.dumps({k: doc.get(k) for k in ["name", "minzoom", "maxzoom",
+    "tile_size", "format", "encoding"]}, sort_keys=True))
+' 2>/dev/null || echo "<unreadable>"
+    }
+    want_msa=$("$python" scripts/terrain_msa.py descriptor | msa_contract)
+    got_msa=$(curl -s "${msa_url}/tiles.json" | msa_contract)
+    check "terrain-msa contract matches scripts/terrain_msa.py" "$want_msa" "$got_msa"
+
+    # Decode every pixel of the tile and count the ones with a value: a tile
+    # with none should never have been written.
+    msa_tile_decodes() {
+        local label=$1 tile=$2 got
+        got=$(curl -s "$tile" | "$python" scripts/terrain_msa.py check-tile || true)
+        case $got in
+            "ok 0")
+                logf '  FAIL  terrain-msa: %s tile holds no value at all' "$label"
+                failures=$((failures + 1))
+                ;;
+            ok\ *)
+                logf '  ok    terrain-msa: %s tile decodes (%s px with a value)' \
+                    "$label" "${got#ok }"
+                ;;
+            *)
+                logf '  FAIL  terrain-msa: %s tile %s' "$label" "$got"
+                failures=$((failures + 1))
+                ;;
+        esac
+    }
+
+    # A lake (0 degrees), a village on a valley floor and a north face: at the
+    # centre of the z14 pixel each lands in, which is the 10 m output its
+    # nearest-neighbour warp took.
+    msa_value() {
+        local label=$1 lon=$2 lat=$3
+        local z x y px py want got tile
+
+        read -r z x y px py < <("$python" scripts/terrain_class.py locate "$lon" "$lat" 14)
+        tile="${msa_url}/${z}/${x}/${y}.png"
+        check "terrain-msa: ${label} tile responds" 200 "$(status "$tile")"
+        check "terrain-msa: ${label} tile is png" "image/png" "$(content_type "$tile")"
+        msa_tile_decodes "$label" "$tile"
+
+        want=$("$python" scripts/terrain_msa.py expect "$lon" "$lat" 14 \
+            --url "$terrain_url" || true)
+        got=$(curl -s "$tile" | "$python" scripts/terrain_msa.py read-pixel "$px" "$py" || true)
+        check "terrain-msa: ${label} (${got})" "$want" "$got"
+    }
+
+    msa_value "Lake Neuchatel surface" 6.7860 46.8860
+    msa_value "Zermatt village" 7.7491 46.0207
+    msa_value "Eiger north face" 8.0050 46.5830
+
+    # Across the border at Chiasso: Swiss slopes in the tile, and at a point
+    # 1.2 km inside Italy, no data.
+    read -r z x y px py < <("$python" scripts/terrain_class.py locate 9.0515 45.8300 14)
+    tile="${msa_url}/${z}/${x}/${y}.png"
+    check "terrain-msa: Chiasso border tile responds" 200 "$(status "$tile")"
+    msa_tile_decodes "Chiasso border" "$tile"
+    check "terrain-msa: Italian side of the Chiasso tile is no data" nodata \
+        "$(curl -s "$tile" | "$python" scripts/terrain_msa.py read-pixel "$px" "$py" || true)"
+
+    # No Swiss ground in the tile, and a zoom the tiles are not built at.
+    while read -r name lon lat; do
+        read -r z x y _ _ < <("$python" scripts/terrain_class.py locate "$lon" "$lat" 14)
+        check "terrain-msa is 204 outside Switzerland (${name})" 204 \
+            "$(status "${msa_url}/${z}/${x}/${y}.png")"
+    done <<'EOT'
+Chamonix 6.8694 45.9237
+Innsbruck 11.3933 47.2692
+Vaduz 9.5209 47.1410
+EOT
+    read -r z x y _ _ < <("$python" scripts/terrain_class.py locate 7.7491 46.0207 11)
+    check "terrain-msa is 204 below z12 (Zermatt z11)" 204 \
+        "$(status "${msa_url}/${z}/${x}/${y}.png")"
+fi
+
 # The 3-D map's elevation copy (SNOW-1444). There is no default version — the
 # one to check is the one about to go live, or the one production reads — so
 # the section runs only when DEM_VERSION is set:
