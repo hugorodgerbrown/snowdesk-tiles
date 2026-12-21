@@ -51,7 +51,7 @@ Usage:
         --raster work/terrain/grid.raw --west 3998720 --north 2880000 \
         --cols 184576 --rows 103936 \
         --window 4008270 2523300 4358740 2744920 \
-        --mask work/terrain-msa/mask.raw --out work/terrain-msa
+        --mask work/terrain-msa/v1/mask.raw --out work/terrain-msa/v1
 """
 
 from __future__ import annotations

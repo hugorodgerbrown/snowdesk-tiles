@@ -30,7 +30,7 @@ Standalone operational tooling: stdlib only.
 
 Usage:
     python scripts/cut_terrain_msa_tiles.py \
-        --work work/terrain-msa --outline terrain/switzerland.geojson \
+        --work work/terrain-msa/v1 --outline terrain/switzerland.geojson \
         --manifest work/terrain/manifest.json --out dist/terrain-msa \
         --origin https://tiles.snowdesk-data.info --version v1
 """

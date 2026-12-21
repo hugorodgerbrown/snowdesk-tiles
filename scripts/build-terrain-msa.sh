@@ -31,8 +31,9 @@
 # (classify_msa.py --benchmark measures the box it runs on). The cutter
 # prints the real tile count and bytes per tile when it finishes.
 #
-# Every stage is skipped if its output is already there, so an interrupted run
-# resumes; FORCE_TERRAIN_MSA=1 redoes them.
+# Every stage is skipped if its output is already there and newer than its
+# inputs, so an interrupted run resumes and a changed input is redone;
+# FORCE_TERRAIN_MSA=1 redoes them all.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -71,6 +72,7 @@ outline=$TERRAIN_MSA_OUTLINE
 work=$TERRAIN_MSA_WORK_DIR
 mask="${work}/mask.raw"
 vrt="${work}/msa.vrt"
+plane="${work}/msa.raw"
 out="${DIST_DIR}/${TERRAIN_MSA_DIR}"
 force=${FORCE_TERRAIN_MSA:-0}
 
@@ -127,8 +129,10 @@ stage "rasterising Switzerland's border" \
     "ogr2ogr or gdal_rasterize stopped: usually the disk (df -h /). Nothing has been uploaded." \
     "Run the same command again: finished stages are skipped."
 
-if [ -s "$mask" ] && [ "$force" != "1" ]; then
-    log "==> ${mask} exists — skipping the border; FORCE_TERRAIN_MSA=1 to redo"
+# Reused only when newer than the outline it was burned from, so an edited
+# border is never masked with the old one.
+if [ -s "$mask" ] && [ "$mask" -nt "$outline" ] && [ "$force" != "1" ]; then
+    log "==> ${mask} is newer than ${outline} — skipping the border; FORCE_TERRAIN_MSA=1 to redo"
 else
     log "==> rasterising ${outline} onto ${w_cols}x${w_rows} cells of ${spacing} m"
     # Reprojected first: gdal_rasterize burns vertices as it finds them and
@@ -167,8 +171,13 @@ stage "computing the 85th-percentile slope" \
     "The classifier stopped: usually memory or the disk (free -g and df -h / show them). Nothing has been uploaded." \
     "Run the same command again: finished stages are skipped. If it stops here twice, send Claude the box and the 20 lines above it."
 
-if [ -s "$vrt" ] && [ "$force" != "1" ]; then
-    log "==> ${vrt} exists — skipping the percentile; FORCE_TERRAIN_MSA=1 to redo"
+# Reused only when the plane and its VRT are newer than both inputs: a rebuilt
+# grid.raw or a redone mask makes them stale.
+if [ -s "$vrt" ] && [ -s "$plane" ] \
+    && [ "$vrt" -nt "$raw" ] && [ "$vrt" -nt "$mask" ] \
+    && [ "$plane" -nt "$raw" ] && [ "$plane" -nt "$mask" ] \
+    && [ "$force" != "1" ]; then
+    log "==> ${vrt} is newer than grid.raw and the mask — skipping the percentile; FORCE_TERRAIN_MSA=1 to redo"
 else
     "$python" scripts/classify_msa.py --benchmark --window "$w_w" "$w_s" "$w_e" "$w_n"
     "$python" scripts/classify_msa.py \
@@ -188,8 +197,10 @@ stage "warping the MSA plane to Web Mercator" \
 zooms=$(seq "$TERRAIN_MSA_MIN_ZOOM" "$TERRAIN_MSA_MAX_ZOOM")
 for zoom in $zooms; do
     name="mercator-z${zoom}.raw"
-    if [ -s "${work}/${name}" ] && [ "$force" != "1" ]; then
-        log "==> z${zoom}: ${name} exists — skipping warp"
+    # Reused only when newer than the plane's VRT, so a recomputed plane is
+    # warped again.
+    if [ -s "${work}/${name}" ] && [ "${work}/${name}" -nt "$vrt" ] && [ "$force" != "1" ]; then
+        log "==> z${zoom}: ${name} is newer than the plane — skipping warp"
         continue
     fi
 

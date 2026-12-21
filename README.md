@@ -260,8 +260,9 @@ with 160 GB and 16 GB RAM will do.
    failed on the image recommended right above.
 
    `./scripts/vm-build.sh terrain` builds the elevation tileset instead — same
-   box, same prompts, GDAL in place of Java — and `terrain-class` the class
-   tiles derived from it (see the terrain section).
+   box, same prompts, GDAL in place of Java — and `terrain-class` and
+   `terrain-msa` the class and MSA tiles derived from it (see the terrain
+   section).
 
 4. **Destroy the server.** Hetzner console → Server → Delete. The R2 credentials
    were in its memory, and deleting the box is the cheapest rotation there is.
@@ -947,8 +948,11 @@ before the upload.
 with `gdal_rasterize` onto the 10 m output grid over the border's box (a cell
 is Swiss when its centre is inside), computes the plane over that box, warps it
 `-r near` with an alpha band as the class build does, and cuts the tiles; every
-pixel the warp does not cover leaves as 255, never 0. Every stage resumes;
-`FORCE_TERRAIN_MSA=1` redoes them. Estimated, not yet measured: ~0.8 GB each
+pixel the warp does not cover leaves as 255, never 0. Every stage resumes,
+and a stage whose output is older than its inputs (the border, `grid.raw`, the
+mask, the plane) is redone; `FORCE_TERRAIN_MSA=1` redoes them all. The
+intermediates live in `work/terrain-msa/<version>/`, so a version bump starts
+afresh. Estimated, not yet measured: ~0.8 GB each
 for the mask and the plane, ~5 GB of Mercator rasters, a few hundred MB of
 tiles, and about 4.4 s of percentile per million Swiss outputs on one core —
 ~30 minutes for Switzerland (`classify_msa.py --benchmark` times the box it

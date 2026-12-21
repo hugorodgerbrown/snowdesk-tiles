@@ -185,6 +185,14 @@ def test_terrain_msa_starts_at_v1_beside_its_outline() -> None:
     assert outline.is_file()
 
 
+def test_terrain_msa_work_dir_is_per_version() -> None:
+    # The build reuses the planes it finds in its work directory, so a version
+    # bump must not find the last version's.
+    assert config_value("TERRAIN_MSA_WORK_DIR") == "work/terrain-msa/v1"
+    bumped = config_value("TERRAIN_MSA_WORK_DIR", {"TERRAIN_MSA_VERSION": "v2"})
+    assert bumped == "work/terrain-msa/v2"
+
+
 def test_dem_zooms_match_the_worker() -> None:
     # The elevation copy (SNOW-1444): build-dem.sh extracts the regional
     # archives to DEM_MAX_ZOOM and dem.js answers 204 past it without reading

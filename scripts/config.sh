@@ -253,8 +253,9 @@ fi
 : "${TERRAIN_MSA_DIR:=terrain-msa}"
 
 # The border mask, the MSA plane and the warped Mercator rasters: a few GB on
-# top of TERRAIN_WORK_DIR, disposable once the tiles are published.
-: "${TERRAIN_MSA_WORK_DIR:=work/terrain-msa}"
+# top of TERRAIN_WORK_DIR, disposable once the tiles are published. One per
+# version, so a version bump never reuses the last version's planes.
+: "${TERRAIN_MSA_WORK_DIR:=work/terrain-msa/${TERRAIN_MSA_VERSION}}"
 
 # Zoom levels built. NOT a free choice, as for the class tiles: the Worker
 # answers 204 outside z12-14 and terrain_msa.py publishes the same range.
