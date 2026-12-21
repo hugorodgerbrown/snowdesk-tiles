@@ -118,26 +118,7 @@ def classify_block(block: NDArray[np.int16]) -> Planes:
     # Metres exactly as sample_slope's _to_metres makes them: the stored value
     # times the scale, in double precision. Converted once for the whole block.
     metres = block.astype(np.float64) * HEIGHT_SCALE_M
-    (
-        north_west,
-        north,
-        north_east,
-        west,
-        _,
-        east,
-        south_west,
-        south,
-        south_east,
-    ) = (view(metres, row, col) for row, col in KERNEL_OFFSETS)
-
-    # The scalar horn's expressions verbatim, so the rounding of every addition
-    # and division happens in the same order on both sides.
-    east_gradient = (
-        (north_east + 2 * east + south_east) - (north_west + 2 * west + south_west)
-    ) / (8 * WINDOW_SPACING_M)
-    south_gradient = (
-        (south_west + 2 * south + south_east) - (north_west + 2 * north + north_east)
-    ) / (8 * WINDOW_SPACING_M)
+    east_gradient, south_gradient = horn_gradients(metres)
 
     angle = np.degrees(np.arctan(np.hypot(east_gradient, south_gradient)))
     level = (east_gradient == 0) & (south_gradient == 0)
@@ -179,6 +160,47 @@ def classify_block(block: NDArray[np.int16]) -> Planes:
     g[:, step : step + inner] = inner_g
     b[:, step : step + inner] = classes
     return r, g, b
+
+
+def horn_gradients(
+    metres: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return the Horn east and south gradients over a block's interior.
+
+    ``metres`` is a north-up block of heights; the result covers every cell at
+    least ``WINDOW_STEP_CELLS`` from each edge, so it is that many rows and
+    columns smaller on every side. Shared with ``classify_msa.py`` (SNOW-1722),
+    whose slope plane has to be this one to the last bit.
+    """
+    step = WINDOW_STEP_CELLS
+    height, width = metres.shape
+    out_rows, inner = height - 2 * step, width - 2 * step
+
+    def view(row: int, col: int) -> NDArray[np.float64]:
+        top, left = step + row, step + col
+        return metres[top : top + out_rows, left : left + inner]
+
+    (
+        north_west,
+        north,
+        north_east,
+        west,
+        _,
+        east,
+        south_west,
+        south,
+        south_east,
+    ) = (view(row, col) for row, col in KERNEL_OFFSETS)
+
+    # The scalar horn's expressions verbatim, so the rounding of every addition
+    # and division happens in the same order on both sides.
+    east_gradient = (
+        (north_east + 2 * east + south_east) - (north_west + 2 * west + south_west)
+    ) / (8 * WINDOW_SPACING_M)
+    south_gradient = (
+        (south_west + 2 * south + south_east) - (north_west + 2 * north + north_east)
+    ) / (8 * WINDOW_SPACING_M)
+    return east_gradient, south_gradient
 
 
 def _near_multiple(values: NDArray[np.float64], unit: float) -> NDArray[np.bool_]:

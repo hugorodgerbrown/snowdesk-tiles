@@ -54,6 +54,7 @@ from terrain_class import (
     MIN_ZOOM,
     NO_DATA,
     NODATA_PIXEL,
+    PNG_PIXEL_BYTES,
     PNG_SIGNATURE,
     TILE_PIXELS,
     MercatorExtent,
@@ -239,8 +240,12 @@ def check_no_gap_rows(
             )
 
 
-def png(rows: list[bytes]) -> bytes:
-    """Encode rows of RGBA pixels as an 8-bit, non-interlaced PNG."""
+def png(rows: list[bytes], colour_type: int = 6) -> bytes:
+    """Encode rows of pixels as an 8-bit, non-interlaced PNG.
+
+    RGBA (colour type 6) for the class tiles; the terrain-MSA cutter passes 0
+    for greyscale, one byte per pixel (SNOW-1722).
+    """
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return (
@@ -250,10 +255,10 @@ def png(rows: list[bytes]) -> bytes:
             + struct.pack(">I", zlib.crc32(kind + data))
         )
 
-    width = len(rows[0]) // PIXEL_BYTES
-    # Width, height, bit depth 8, colour type 6 (RGBA), compression method 0,
+    width = len(rows[0]) // PNG_PIXEL_BYTES[colour_type]
+    # Width, height, bit depth 8, the colour type, compression method 0,
     # filter method 0, no interlace. Every row then declares filter type 0.
-    header = struct.pack(">IIBBBBB", width, len(rows), 8, 6, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, len(rows), 8, colour_type, 0, 0, 0)
     raw = b"".join(b"\x00" + row for row in rows)
     return (
         PNG_SIGNATURE

@@ -574,8 +574,23 @@ def _paeth(left: int, up: int, up_left: int) -> int:
     return up if to_up <= to_corner else up_left
 
 
+#: Bytes per pixel of the two PNG colour types the tilesets publish: 6 (RGBA)
+#: for the class tiles, 0 (greyscale) for the terrain-MSA tiles (SNOW-1722).
+PNG_PIXEL_BYTES = {0: 1, 6: 4}
+PNG_COLOUR_NAMES = {0: "greyscale", 6: "RGBA"}
+
+
 def read_png_rgba(body: bytes) -> tuple[int, int, list[bytes]]:
     """Decode an 8-bit RGBA, non-interlaced PNG into its rows of pixels."""
+    return read_png(body, 6)
+
+
+def read_png(body: bytes, colour_type: int) -> tuple[int, int, list[bytes]]:
+    """Decode an 8-bit, non-interlaced PNG of one colour type into its rows.
+
+    ``colour_type`` is the one the contract names, 6 (RGBA) or 0 (greyscale);
+    a tile of any other type is refused rather than converted.
+    """
     if not body.startswith(PNG_SIGNATURE):
         raise ValueError("not a PNG")
     offset = len(PNG_SIGNATURE)
@@ -595,13 +610,14 @@ def read_png_rgba(body: bytes) -> tuple[int, int, list[bytes]]:
     if not header:
         raise ValueError("PNG has no IHDR")
     width, height, depth, colour, _, _, interlace = header
-    if (depth, colour, interlace) != (8, 6, 0):
+    if (depth, colour, interlace) != (8, colour_type, 0):
         raise ValueError(
             f"PNG is depth {depth}, colour type {colour}, interlace {interlace}; "
-            "the contract is 8-bit RGBA, not interlaced"
+            f"the contract is 8-bit {PNG_COLOUR_NAMES[colour_type]}, not interlaced"
         )
     raw = zlib.decompress(bytes(data))
-    stride = width * 4
+    bpp = PNG_PIXEL_BYTES[colour_type]
+    stride = width * bpp
     rows: list[bytes] = []
     previous = bytearray(stride)
     for y in range(height):
@@ -611,9 +627,9 @@ def read_png_rgba(body: bytes) -> tuple[int, int, list[bytes]]:
         if filter_type > 4:
             raise ValueError(f"unknown PNG filter type {filter_type}")
         for i in range(stride if filter_type else 0):
-            left = line[i - 4] if i >= 4 else 0
+            left = line[i - bpp] if i >= bpp else 0
             up = previous[i]
-            up_left = previous[i - 4] if i >= 4 else 0
+            up_left = previous[i - bpp] if i >= bpp else 0
             if filter_type == 1:
                 line[i] = (line[i] + left) & 0xFF
             elif filter_type == 2:
