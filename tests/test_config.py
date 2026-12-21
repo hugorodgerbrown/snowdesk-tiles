@@ -20,6 +20,7 @@ import pytest
 CONFIG = Path(__file__).resolve().parents[1] / "scripts" / "config.sh"
 sys.path.insert(0, str(CONFIG.parent))
 
+import terrain_msa  # noqa: E402
 from terrain_class import MAX_ZOOM, MIN_ZOOM  # noqa: E402
 
 # Every name config.sh promises the other scripts, read off its own export
@@ -164,6 +165,24 @@ def test_terrain_class_zooms_match_the_contract_and_the_worker() -> None:
     assert int(config_value("TERRAIN_CLASS_MAX_ZOOM")) == MAX_ZOOM
     assert f"minZoom: {MIN_ZOOM}," in worker
     assert f"maxZoom: {MAX_ZOOM}," in worker
+
+
+def test_terrain_msa_zooms_match_the_contract_and_the_worker() -> None:
+    # The same three statements for the MSA tiles (SNOW-1722), read from the
+    # Worker's own entry so the class tiles' range cannot stand in for it.
+    worker = (CONFIG.parents[1] / "worker" / "src" / "tilesets.js").read_text()
+    entry = worker[worker.index('name: "terrain-msa"') :]
+
+    assert int(config_value("TERRAIN_MSA_MIN_ZOOM")) == terrain_msa.MIN_ZOOM
+    assert int(config_value("TERRAIN_MSA_MAX_ZOOM")) == terrain_msa.MAX_ZOOM
+    assert f"minZoom: {terrain_msa.MIN_ZOOM}," in entry
+    assert f"maxZoom: {terrain_msa.MAX_ZOOM}," in entry
+
+
+def test_terrain_msa_starts_at_v1_beside_its_outline() -> None:
+    assert config_value("TERRAIN_MSA_VERSION") == "v1"
+    outline = CONFIG.parents[1] / config_value("TERRAIN_MSA_OUTLINE")
+    assert outline.is_file()
 
 
 def test_dem_zooms_match_the_worker() -> None:
