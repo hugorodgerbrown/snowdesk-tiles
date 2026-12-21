@@ -227,7 +227,18 @@ def test_a_hole_voids_only_the_kernels_that_reach_it() -> None:
 
     assert np.isnan(plane[8, 10]) and np.isnan(plane[12, 12])
     # The kernel is nine cells two apart: one cell off, it misses the hole.
-    assert plane[9, 10] == 0.0 and plane[10, 10] == 0.0
+    assert plane[9, 10] == 0.0 and plane[11, 10] == 0.0
+
+
+def test_a_nodata_centre_on_flat_ground_is_nan() -> None:
+    # Horn weighs the centre by zero, so only the explicit check voids it, as
+    # scalar_slope does.
+    grid = stored(np.full((20, 20), 1000.0))
+    grid[10, 10] = NODATA
+    plane = slope_plane(grid)
+
+    assert np.isnan(plane[10, 10])
+    assert plane[9, 10] == 0.0
 
 
 def rolling_grid(size: int = SIZE) -> NDArray[np.int16]:
@@ -408,8 +419,13 @@ def test_main_writes_the_plane_and_a_vrt(tmp_path: Path) -> None:
 
 def test_main_fails_on_an_empty_mask(tmp_path: Path) -> None:
     args = write_inputs(tmp_path, rolling_grid(), np.zeros((70, 70), np.uint8))
+    # A VRT from an earlier, finished run.
+    (tmp_path / "msa").mkdir()
+    (tmp_path / "msa" / "msa.vrt").write_text("<VRTDataset/>")
 
     assert main(args) == 1
+    # The build takes a VRT to mean a finished plane, so a failed run leaves none.
+    assert not (tmp_path / "msa" / "msa.vrt").exists()
 
 
 def test_main_checks_the_mask_size(tmp_path: Path) -> None:

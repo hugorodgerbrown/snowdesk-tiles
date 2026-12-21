@@ -121,6 +121,9 @@ def slope_plane(block: NDArray[np.int16]) -> NDArray[np.float64]:
     plane[step:-step, step:-step] = np.degrees(
         np.arctan(np.hypot(east_gradient, south_gradient))
     )
+    # Horn weighs the centre by zero, so a void there would not propagate on
+    # its own; scalar_slope counts it as part of the kernel, and so does this.
+    plane[block == NODATA] = np.nan
     return plane
 
 
@@ -388,17 +391,22 @@ def main(argv: list[str] | None = None) -> int:
         f"the outline), each the {DISC_CELLS}-cell disc's percentile, into {out}"
     )
     path = out / PLANE
+    # A finished run's VRT is dropped first, so a rerun that fails does not
+    # leave it vouching for the new, failed plane.
+    (out / VRT).unlink(missing_ok=True)
     # Under a temporary name until whole, so an interrupted run never leaves a
     # plane that looks finished to the resumable build.
     partial = path.with_suffix(".raw.part")
     with partial.open("wb") as sink:
         classified = classify_window(grid, row0, col0, mask, sink, args.strip_rows)
     partial.replace(path)
-    (out / VRT).write_text(vrt(west, north, out_cols, out_rows), encoding="utf-8")
 
     if not classified:
         log("error: no output received a slope — is the grid or the mask empty?")
         return 1
+    # Written last: the resumable build takes the VRT to mean a finished plane,
+    # so a run that classified nothing must not leave one.
+    (out / VRT).write_text(vrt(west, north, out_cols, out_rows), encoding="utf-8")
     log(f"==> {classified:,} outputs carry a slope")
     return 0
 
