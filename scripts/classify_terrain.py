@@ -177,6 +177,7 @@ def horn_gradients(
     out_rows, inner = height - 2 * step, width - 2 * step
 
     def view(row: int, col: int) -> NDArray[np.float64]:
+        """Return the interior shifted by one kernel offset, as a view."""
         top, left = step + row, step + col
         return metres[top : top + out_rows, left : left + inner]
 

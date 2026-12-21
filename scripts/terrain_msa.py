@@ -451,6 +451,7 @@ def disc_value(easting: float, northing: float, fetch: TileFetcher) -> int:
     tiles: dict[tuple[int, int], bytes | None] = {}
 
     def cached(tile_x: int, tile_y: int) -> bytes | None:
+        """Return one elevation tile, fetching it only the first time."""
         key = (tile_x, tile_y)
         if key not in tiles:
             tiles[key] = fetch(tile_x, tile_y)
@@ -486,12 +487,14 @@ def expected_value(lon: float, lat: float, zoom: int, fetch: TileFetcher) -> str
 
 
 def _cmd_descriptor(args: argparse.Namespace) -> int:
+    """Print tiles.json for an origin and version."""
     json.dump(descriptor(args.origin, args.version), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0
 
 
 def _cmd_window(args: argparse.Namespace) -> int:
+    """Print the outline's box on the 10 m output grid, and its size in cells."""
     window = grid_window(read_outline(Path(args.outline)))
     print(
         window.west, window.south, window.east, window.north, window.cols, window.rows
@@ -500,6 +503,7 @@ def _cmd_window(args: argparse.Namespace) -> int:
 
 
 def _cmd_mercator_extent(args: argparse.Namespace) -> int:
+    """Print the outline's Web Mercator extent at one zoom, for gdalwarp."""
     extent = outline_extent(read_outline(Path(args.outline)), args.zoom)
     # Full precision: these become gdalwarp's -te.
     print(
@@ -518,6 +522,7 @@ def _cmd_mercator_extent(args: argparse.Namespace) -> int:
 
 
 def _cmd_mercator_strips(args: argparse.Namespace) -> int:
+    """Print the strips one zoom is warped in: south, north and pixel rows."""
     extent = outline_extent(read_outline(Path(args.outline)), args.zoom)
     for south, north, height in mercator_strips(extent, args.strip_tiles):
         print(repr(south), repr(north), height)
@@ -525,6 +530,7 @@ def _cmd_mercator_strips(args: argparse.Namespace) -> int:
 
 
 def _cmd_read_pixel(args: argparse.Namespace) -> int:
+    """Print one pixel of the PNG on stdin; exit 1 if the tile is broken."""
     try:
         print(describe(read_pixel(sys.stdin.buffer.read(), args.px, args.py)))
     except (ValueError, zlib.error) as error:
@@ -534,6 +540,7 @@ def _cmd_read_pixel(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_tile(args: argparse.Namespace) -> int:
+    """Check the PNG on stdin is a well-formed MSA tile; exit 1 if not."""
     try:
         data = check_tile(sys.stdin.buffer.read())
     except (ValueError, zlib.error) as error:
@@ -544,6 +551,7 @@ def _cmd_check_tile(args: argparse.Namespace) -> int:
 
 
 def _cmd_expect(args: argparse.Namespace) -> int:
+    """Print the byte a point should carry, computed from the live grid."""
     try:
         print(expected_value(args.lon, args.lat, args.zoom, http_fetcher(args.url)))
     except (ValueError, urllib.error.URLError) as error:

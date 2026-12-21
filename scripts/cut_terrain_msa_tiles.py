@@ -92,10 +92,12 @@ class MsaRaster:
         self._handle.close()
 
     def _row(self, raster_row: int, index_x: int) -> bytes:
+        """Return one tile row's grey-and-alpha bytes from the raster."""
         start = (raster_row * self.extent.width + index_x * TILE_PIXELS) * PIXEL_BYTES
         return self._map[start : start + ROW_BYTES]
 
     def _uncovered(self, raster_row: int, index_x: int) -> bool:
+        """Return whether the warp left every pixel of one tile row uncovered."""
         return self._row(raster_row, index_x)[1::PIXEL_BYTES] == TRANSPARENT_ROW
 
     def tile(self, index_x: int, index_y: int) -> list[bytes] | None:
