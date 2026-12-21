@@ -91,7 +91,7 @@ def synthetic_grid() -> NDArray[np.int16]:
         rolling, 1500.0 + 40.0 * np.sin(rows / 9.0) * np.cos(cols / 7.0), metres
     )
 
-    stored = np.round(metres / 0.25).astype(np.int16)
+    stored: NDArray[np.int16] = np.round(metres / 0.25).astype(np.int16)
     # A hole inside real ground: no data, and it voids every kernel touching it.
     stored[300:306, 180:184] = NODATA
     # A coverage edge: the south-east quadrant has no source at all.
