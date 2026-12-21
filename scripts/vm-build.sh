@@ -5,6 +5,7 @@
 #     ./snowdesk-tiles/scripts/vm-build.sh            # the vector tile archive
 #     ./snowdesk-tiles/scripts/vm-build.sh terrain 2026-12   # the elevation tileset
 #     ./snowdesk-tiles/scripts/vm-build.sh terrain-class   # the class tiles
+#     ./snowdesk-tiles/scripts/vm-build.sh terrain-msa     # the MSA tiles
 #     ./snowdesk-tiles/scripts/vm-build.sh dem 2026-11     # the 3-D elevation copy
 #
 # Run this ON the VM, not on your laptop. The point is that the tens of GB of
@@ -16,8 +17,8 @@
 # template rather than the archive, and the Worker resolves the archive through
 # PMTILES_KEY, so nothing else changes. Terrain uploads its tiles and grid.json
 # through upload.sh, which publishes only what is staged in dist/. terrain-class
-# is derived from the elevation grid, so on a fresh box it builds that first —
-# as an input only; see below.
+# and terrain-msa are derived from the elevation grid, so on a fresh box they
+# build that first — as an input only; see below.
 #
 #     git clone https://github.com/hugorodgerbrown/snowdesk-tiles.git
 #     ./snowdesk-tiles/scripts/vm-build.sh
@@ -48,7 +49,7 @@ set -euo pipefail
 
 target=${1:-basemap}
 case $target in
-    basemap | terrain-class) ;;
+    basemap | terrain-class | terrain-msa) ;;
     terrain)
         # The elevation copy (dem/<version>/) the Mapterhorn fill reads its z14
         # tiles from (SNOW-1505). Optional; config.sh's TERRAIN_DEM_VERSION
@@ -63,7 +64,7 @@ case $target in
         [ -n "$dem_version" ] || { echo "usage: $0 dem <version>   e.g. 2026-11" >&2; exit 2; }
         ;;
     *)
-        echo "usage: $0 [basemap|terrain [<dem-version>]|terrain-class|dem <version>]" >&2
+        echo "usage: $0 [basemap|terrain [<dem-version>]|terrain-class|terrain-msa|dem <version>]" >&2
         exit 2
         ;;
 esac
@@ -218,6 +219,8 @@ if command -v apt-get >/dev/null 2>&1; then
         terrain) sudo apt-get install -y -qq gdal-bin python3 python3-numpy python3-pil curl unzip ;;
         # numpy for the classifier; Pillow for the elevation build it may run first.
         terrain-class) sudo apt-get install -y -qq gdal-bin python3 python3-numpy python3-pil curl unzip ;;
+        # As terrain-class: numpy for the percentile, GDAL for the border mask.
+        terrain-msa) sudo apt-get install -y -qq gdal-bin python3 python3-numpy python3-pil curl unzip ;;
         dem) sudo apt-get install -y -qq python3 curl unzip ;;
     esac
     install_aws_cli
@@ -227,6 +230,7 @@ else
     log "         basemap: Java 21 + awscli v2" >&2
     log "         terrain: GDAL + Python 3.12 with numpy and Pillow + awscli v2" >&2
     log "         terrain-class: as terrain" >&2
+    log "         terrain-msa: as terrain" >&2
     log "         dem: Python 3.12 + the pmtiles CLI + awscli v2" >&2
 fi
 
@@ -236,13 +240,15 @@ fi
 # flat Int16, and the decoded z14 blocks, the Mapterhorn and merged Float32
 # rasters and the tiles peak at an estimated 300-350 GB. terrain-class adds
 # ~125 GB of class planes and Mercator rasters on top of the terrain build it
-# starts from (estimated: five times Switzerland's ~25 GB).
+# starts from (estimated: five times Switzerland's ~25 GB). terrain-msa adds
+# ~10 GB (estimated): it covers Switzerland only, at one byte a 10 m cell.
 stage "checking the disk" \
     "This server's disk is too small for the build. Nothing has been built or uploaded." \
     "Free space (df -h /) or rebuild on a bigger server: the run sheet names the type."
 need_gb=100
 [ "$target" = "terrain" ] && need_gb=400
 [ "$target" = "terrain-class" ] && need_gb=525
+[ "$target" = "terrain-msa" ] && need_gb=410
 # The elevation copy is an estimate until the first build reports it: z13-15 is
 # about 1.5% of a z18 regional archive's bytes and 6% of a z17 one's, which over
 # the seven Alpine and Pyrenean archives comes to roughly 20-40 GB.
@@ -271,6 +277,16 @@ case $target in
         else
             reused=("$TERRAIN_WORK_DIR" "${DIST_DIR}/${TERRAIN_DIR}"
                 "$TERRAIN_CLASS_WORK_DIR" "${DIST_DIR}/${TERRAIN_CLASS_DIR}")
+        fi
+        ;;
+    # As terrain-class: the grid stays, and only the MSA build's ~10 GB is new.
+    terrain-msa)
+        if [ -s "${TERRAIN_WORK_DIR}/grid.raw" ]; then
+            need_gb=20
+            reused=("$TERRAIN_MSA_WORK_DIR" "${DIST_DIR}/${TERRAIN_MSA_DIR}")
+        else
+            reused=("$TERRAIN_WORK_DIR" "${DIST_DIR}/${TERRAIN_DIR}"
+                "$TERRAIN_MSA_WORK_DIR" "${DIST_DIR}/${TERRAIN_MSA_DIR}")
         fi
         ;;
     dem) reused=("${DIST_DIR}/${DEM_DIR}/${dem_version:-none}") ;;
@@ -423,10 +439,11 @@ elif [ "$target" = "dem" ]; then
 
     artefact="${DEM_DIR}/${dem_version}/ ($(du -sh "${DIST_DIR}/${DEM_DIR}/${dem_version}" | cut -f1))"
 else
-    # The classes are computed from grid.raw, which only build-terrain.sh makes.
-    # On a fresh box that means the whole elevation build first — ~90 minutes,
-    # most of it the download — and then its staged tiles are removed before
-    # the upload. This target publishes the class tiles and nothing else: the
+    # The classes (and the MSA values) are computed from grid.raw, which only
+    # build-terrain.sh makes. On a fresh box that means the whole elevation
+    # build first — ~90 minutes, most of it the download — and then its staged
+    # tiles are removed before the upload. This target publishes its own tiles
+    # and nothing else: the
     # live elevation grid is what SNOW-917 samples, and replacing it with a
     # rebuild nobody asked for and nobody has verified is not a side effect a
     # class build should have. (If swisstopo have published new squares since
@@ -443,23 +460,38 @@ else
     # its tiles staged, and upload.sh publishes whatever dist/ holds.
     rm -rf "${DIST_DIR:?}/${TERRAIN_DIR:?}"
 
-    stage "building the terrain-class tileset" \
-        "The class build stopped; the lines above say why. Nothing has been uploaded." \
-        "Run the same command again. If it stops here twice, send Claude the box and the 20 lines above it."
-    log "==> building the terrain-class tileset"
-    ./scripts/build-terrain-class.sh
+    if [ "$target" = "terrain-msa" ]; then
+        # One tileset per run: a class build left staged on this box would
+        # otherwise be published beside the MSA tiles.
+        rm -rf "${DIST_DIR:?}/${TERRAIN_CLASS_DIR:?}"
+        stage "building the terrain-MSA tileset" \
+            "The MSA build stopped; the lines above say why. Nothing has been uploaded." \
+            "Run the same command again. If it stops here twice, send Claude the box and the 20 lines above it."
+        log "==> building the terrain-MSA tileset"
+        ./scripts/build-terrain-msa.sh
+        built_dir=$TERRAIN_MSA_DIR
+        label="MSA"
+    else
+        stage "building the terrain-class tileset" \
+            "The class build stopped; the lines above say why. Nothing has been uploaded." \
+            "Run the same command again. If it stops here twice, send Claude the box and the 20 lines above it."
+        log "==> building the terrain-class tileset"
+        ./scripts/build-terrain-class.sh
+        built_dir=$TERRAIN_CLASS_DIR
+        label="class"
+    fi
 
-    stage "uploading the class tiles" \
-        "The upload to R2 stopped part way: usually the network. The live class tiles are untouched." \
+    stage "uploading the ${label} tiles" \
+        "The upload to R2 stopped part way: usually the network. The live ${label} tiles are untouched." \
         "Run the same command again."
-    # The Worker has to know the /terrain-class/ route before these are of any
-    # use — until it is deployed they answer 404, since the bucket keys carry
-    # no version — but nothing breaks either way round, so the deploy and this
-    # upload can happen in either order. verify.sh needs both.
+    # The Worker has to know the tileset's route before these are of any use —
+    # until it is deployed they answer 404 — but nothing breaks either way
+    # round, so the deploy and this upload can happen in either order.
+    # verify.sh needs both.
     log "==> uploading to R2"
     ./scripts/upload.sh
 
-    artefact="${TERRAIN_CLASS_DIR}/ ($(find "${DIST_DIR}/${TERRAIN_CLASS_DIR}" -name '*.png' | wc -l | tr -d ' ') tiles)"
+    artefact="${built_dir}/ ($(find "${DIST_DIR}/${built_dir}" -name '*.png' | wc -l | tr -d ' ') tiles)"
 fi
 
 cat <<EOF
