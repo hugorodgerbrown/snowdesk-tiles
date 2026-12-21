@@ -1,14 +1,18 @@
-// The tilesets this Worker serves straight out of the bucket (SNOW-908, SNOW-987).
+// The tilesets this Worker serves straight out of the bucket (SNOW-908, SNOW-987,
+// SNOW-1722).
 //
-// Two of them today, and they are the same kind of object behind the same rules:
+// Three of them today, and they are the same kind of object behind the same rules:
 //
 //   /terrain/<version>/{x}/{y}.s16          Int16 heights on the 5 m EPSG:3035
 //                                           grid, sampled per point by Django.
 //   /terrain-class/<version>/{z}/{x}/{y}.png  height, slope band and aspect
 //                                           octant per pixel, read by the
 //                                           browser (SNOW-987).
+//   /terrain-msa/<version>/{z}/{x}/{y}.png  the 85th-percentile slope within
+//                                           40 m of each Swiss point, one grey
+//                                           byte per pixel (SNOW-1722).
 //
-// Neither is left to serveObject's pass-through, for two reasons. The version
+// None is left to serveObject's pass-through, for two reasons. The version
 // segment picks the bucket keys, and, more importantly, an absent tile has to be
 // a 204 rather than a 404.
 //
@@ -74,6 +78,23 @@ export const TILESETS = [
     // 204 is the true answer — there is nothing at that zoom — and saves an R2
     // read for every tile MapLibre asks for before it has read the descriptor.
     // Keep in step with MIN_ZOOM / MAX_ZOOM in scripts/terrain_class.py.
+    minZoom: 12,
+    maxZoom: 14,
+  },
+  {
+    name: "terrain-msa",
+    prefix: "/terrain-msa/",
+    tilePath: /^\/terrain-msa\/([^/]+)\/(\d+)\/(\d+)\/(\d+)\.png$/,
+    tileKey: ([z, x, y]) => `${z}/${x}/${y}.png`,
+    contentType: "image/png",
+    descriptorPath: /^\/terrain-msa\/([^/]+)\/tiles\.json$/,
+    descriptorKey: "tiles.json",
+    // Born versioned: every version, v1 included, reads its own prefix.
+    legacyVersions: [],
+    // z12-14, as the class tiles. Ground with no Swiss value — outside the
+    // national border, or a tile the cutter found empty — is an absent tile,
+    // and so a 204 like a zoom outside the range. Keep in step with MIN_ZOOM /
+    // MAX_ZOOM in scripts/terrain_msa.py.
     minZoom: 12,
     maxZoom: 14,
   },
