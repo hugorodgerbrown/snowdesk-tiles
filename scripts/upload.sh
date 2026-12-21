@@ -189,6 +189,8 @@ version_prefix() {
 }
 terrain_prefix=$(version_prefix "$TERRAIN_DIR" "$TERRAIN_VERSION" v1)
 class_prefix=$(version_prefix "$TERRAIN_CLASS_DIR" "$TERRAIN_CLASS_VERSION" v1 v2)
+# Born versioned (SNOW-1722): no legacy version, so every one has a prefix.
+msa_prefix=$(version_prefix "$TERRAIN_MSA_DIR" "$TERRAIN_MSA_VERSION")
 
 log "==> terrain elevation tiles"
 # Tens of thousands of small objects rather than one large one, so `sync` is
@@ -257,6 +259,33 @@ if mirrored "$TERRAIN_CLASS_DIR"; then
         --cache-control "$STYLE_CACHE"
 fi
 
+log "==> terrain-MSA tiles"
+# The class tiles' shape exactly (SNOW-1722): the PNGs synced immutable with
+# --delete confined to this version's prefix, so a tile a rebuild no longer
+# writes answers 204 rather than an old slope; tiles.json last, with the short
+# TTL. A directory without tiles.json — a partial or unfinished build — is
+# refused, because the --delete would remove every level it lacks. The prefix
+# is always versioned, so no other version can sit beneath it.
+if mirrored "$TERRAIN_MSA_DIR"; then
+    if [ ! -f "${DIST_DIR}/${TERRAIN_MSA_DIR}/tiles.json" ]; then
+        log "error: ${DIST_DIR}/${TERRAIN_MSA_DIR} has no tiles.json — a partial" >&2
+        log "       build, or one that did not finish; not publishing it" >&2
+        exit 1
+    fi
+    log "    to ${msa_prefix}/"
+    s3_sync "${DIST_DIR}/${TERRAIN_MSA_DIR}" "s3://${R2_BUCKET}/${msa_prefix}" \
+        --delete \
+        --exclude 'tiles.json' \
+        --content-type image/png \
+        --cache-control "$IMMUTABLE_CACHE"
+
+    log "    descriptor (published last, after its tiles)"
+    s3 cp "${DIST_DIR}/${TERRAIN_MSA_DIR}/tiles.json" \
+        "s3://${R2_BUCKET}/${msa_prefix}/tiles.json" \
+        --content-type application/json \
+        --cache-control "$STYLE_CACHE"
+fi
+
 log "==> 3-D elevation copy"
 # One directory per version, each a handful of multi-GB archives plus
 # manifest.json. Versions sit side by side in the bucket and the Worker reads
@@ -301,7 +330,8 @@ fi
 log "==> style (published last)"
 # Same rule as the mirror directories, for the same reason: absent means "not
 # rebuilt", never "delete it". build-terrain.sh stages only dist/terrain/ (and
-# build-terrain-class.sh only dist/terrain-class/), so a
+# build-terrain-class.sh only dist/terrain-class/, and build-terrain-msa.sh
+# only dist/terrain-msa/), so a
 # box that built the tileset has no style to publish, and requiring one would
 # mean mirroring ~1 GB of unchanged assets to get it.
 if [ -f "${DIST_DIR}/styles/liberty" ]; then
@@ -319,7 +349,8 @@ error: nothing staged in ${DIST_DIR}/ — published nothing
 
 Run ./scripts/build.sh for the style and the mirrored assets,
 ./scripts/build-terrain.sh for the elevation tileset,
-./scripts/build-terrain-class.sh for the class tiles, or
+./scripts/build-terrain-class.sh for the class tiles,
+./scripts/build-terrain-msa.sh for the MSA tiles, or
 ./scripts/build-dem.sh <version> for the 3-D elevation copy, then rerun this.
 EOF
     exit 1
