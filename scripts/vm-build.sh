@@ -472,6 +472,9 @@ else
         built_dir=$TERRAIN_MSA_DIR
         label="MSA"
     else
+        # And the other way round: an MSA build left staged would be published
+        # beside the class tiles.
+        rm -rf "${DIST_DIR:?}/${TERRAIN_MSA_DIR:?}"
         stage "building the terrain-class tileset" \
             "The class build stopped; the lines above say why. Nothing has been uploaded." \
             "Run the same command again. If it stops here twice, send Claude the box and the 20 lines above it."
