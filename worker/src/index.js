@@ -15,11 +15,13 @@
 // edge on repeat reads.
 //
 // It also serves the terrain elevation grid under /terrain/ (SNOW-908) and the
-// terrain-class tiles derived from it under /terrain-class/ (SNOW-987), and the
-// 3-D map's elevation tiles under /dem/<version>/ (SNOW-1444, see dem.js). The
-// first are not map tiles — nothing renders them; Django reads Int16 heights out
-// of them per point to get a slope angle. The second are PNG map tiles whose
-// pixels are data, not colour: height, slope band and aspect octant. Both live
+// terrain-class tiles derived from it under /terrain-class/ (SNOW-987), the
+// Swiss steepest-ground-within-40 m tiles under /terrain-msa/ (SNOW-1722), and
+// the 3-D map's elevation tiles under /dem/<version>/ (SNOW-1444, see dem.js).
+// The first are not map tiles — nothing renders them; Django reads Int16 heights
+// out of them per point to get a slope angle. The class and MSA tiles are PNG map
+// tiles whose pixels are data, not colour: height, slope band and aspect octant,
+// or MSA40 in half degrees. All live
 // here because they are the same kind of object, on the same bucket, behind the
 // same caching, and because a second origin is the one thing the CSP cannot
 // express (see below). Their routing is in tilesets.js.
