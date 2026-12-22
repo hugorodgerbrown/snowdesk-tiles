@@ -15,7 +15,9 @@ The same origin also serves a **terrain elevation grid** — Int16 heights on a
 separate, one-off pipeline with its own section at the bottom, and so is the
 **terrain-class tileset** derived from it — height, slope step and aspect
 octant per pixel, as PNG map tiles the browser reads
-([SNOW-987](https://linear.app/hugorodgerbrown/issue/SNOW-987)).
+([SNOW-987](https://linear.app/hugorodgerbrown/issue/SNOW-987)) — and the
+**terrain-MSA tileset**, the 85th-percentile slope within 40 m of each Swiss
+point ([SNOW-1722](https://linear.app/hugorodgerbrown/issue/SNOW-1722)).
 
 The domain words used here (slope step, slope class, supported area…) are
 defined once, for both repos, in the pipeline's
@@ -55,6 +57,11 @@ entry) lives in `snowdesk-data-pipeline` under SNOW-242.
 | `scripts/classify_terrain.py` | Classifies `grid.raw` into three EPSG:3035 class planes. The one numpy script. |
 | `scripts/cut_terrain_class_tiles.py` | Cuts the warped class rasters into PNG tiles, and writes `tiles.json`. |
 | `scripts/build-terrain-class.sh` | Runs the two above plus `gdalwarp` → `dist/terrain-class/`. After `build-terrain.sh`. |
+| `scripts/terrain_msa.py` | The terrain-MSA contract: the 40 m disc, the 85th percentile, the grey encoding, and the scalar reference `verify.sh` uses. |
+| `scripts/classify_msa.py` | Computes the MSA plane from `grid.raw` on a 10 m grid, 255 outside the border. numpy. |
+| `scripts/cut_terrain_msa_tiles.py` | Cuts the warped MSA rasters into greyscale PNG tiles, and writes `tiles.json`. |
+| `scripts/build-terrain-msa.sh` | Rasterises the border, runs the two above plus `gdalwarp` → `dist/terrain-msa/`. After `build-terrain.sh`. |
+| `terrain/switzerland.geojson` | Switzerland's national border, from swisstopo's swissBOUNDARIES3D. What the MSA tiles are cut to. |
 | `dem/supported-area.geojson` | Snowdesk's supported area, from the pipeline's `export_supported_area`. What the elevation copy is clipped to. |
 | `scripts/dem_archives.py` | Picks the Mapterhorn archives the area touches, writes the copy's `manifest.json`, and turns a point into a tile. |
 | `scripts/build-dem.sh` | `pmtiles extract --region` from Mapterhorn → `dist/dem/<version>/`. On a VM; ~80 GB free. |
@@ -119,7 +126,11 @@ The Worker (`worker/`) owns the hostname and answers everything:
   `v1` and `v2` read the unversioned keys, later versions their own prefix;
   `image/png`, an absent tile or a zoom outside 12–14
   answering `204`. `/terrain-class/<version>/tiles.json` is the descriptor and
-  the pixel contract. Both bucket-backed tilesets are one table in
+  the pixel contract.
+- `/terrain-msa/<version>/{z}/{x}/{y}.png` — MSA tiles, the same way again,
+  except that every version, `v1` included, reads its own prefix
+  (`terrain-msa/v1/…`); ground with no Swiss value, or a zoom outside 12–14,
+  answers `204`. All three bucket-backed tilesets are one table in
   `worker/src/tilesets.js`.
 - `/dem/<version>/{z}/{x}/{y}.webp` — the 3-D map's elevation tiles, our copy
   of Mapterhorn's. Unlike the three above, **the version is real**: each copy
@@ -249,8 +260,9 @@ with 160 GB and 16 GB RAM will do.
    failed on the image recommended right above.
 
    `./scripts/vm-build.sh terrain` builds the elevation tileset instead — same
-   box, same prompts, GDAL in place of Java — and `terrain-class` the class
-   tiles derived from it (see the terrain section).
+   box, same prompts, GDAL in place of Java — and `terrain-class` and
+   `terrain-msa` the class and MSA tiles derived from it (see the terrain
+   section).
 
 4. **Destroy the server.** Hetzner console → Server → Delete. The R2 credentials
    were in its memory, and deleting the box is the cheapest rotation there is.
@@ -871,6 +883,94 @@ class tileset is checked against the grid SNOW-917 samples, not against itself.
 It compares at the centre of the z14 pixel, not the probe point: a pixel
 (~6.6 m) carries the one 5 m cell its centre lands in. Innsbruck and z11 must
 answer 204. `TERRAIN_CLASS=0 ./scripts/verify.sh` skips the section.
+
+### The terrain-MSA tiles
+
+The slope under a point is not the slope a skier meets there: flat ground at
+the foot of a face, or a bench cut into one, reads gentle with the face a few
+metres away. [SNOW-1722] publishes a neighbourhood value instead — for Swiss
+ground, the **85th percentile of the slope within a 40 m disc** of each point,
+after Degraeuwe et al. (2024, App. A.3) — as 256 px greyscale PNG tiles at
+**z12–14**, served at `/terrain-msa/<version>/{z}/{x}/{y}.png`, for the SLABS
+paint to read. Implemented from the paper's description, not Schmudlach's code.
+
+[SNOW-1722]: https://linear.app/hugorodgerbrown/issue/SNOW-1722
+
+| Grey | Means |
+|---|---|
+| 0–180 | The 85th-percentile slope in half-degree steps: `floor(degrees × 2 + 0.5)`. 65 is 32.5°. |
+| 255 | No data — outside Switzerland's national border, or a disc with a nodata cell in it. Never gentle ground. |
+
+A canvas reads a greyscale PNG as R = G = B = grey, alpha 255; any one colour
+channel is the value. `scripts/terrain_msa.py` is the definition and
+`tiles.json` publishes it.
+
+Four decisions behind it:
+
+1. **Its own tileset, not a channel of the class tiles.** The class pixel's
+   four bytes are all in use, and repacking them would change a contract
+   browsers hold for a year under `TERRAIN_CLASS_VERSION`. A second
+   single-channel tileset leaves the class tiles and their version untouched.
+2. **The slope is the class tiles'.** Each of the disc's 208 samples is the
+   Horn slope at the 10 m window on a 5 m cell of `grid.raw` — the same
+   arithmetic as the class tiles and `sample_slope`. One nodata cell in the disc
+   voids the output. The percentile is numpy's linear one.
+3. **Computed on a 10 m grid.** One output per 10 m cell (every second 5 m
+   cell) keeps the run near half an hour; the disc is the 5 m cells whose
+   centres lie within 40 m of the output's centre, and a z14 pixel (~6.6 m)
+   carries the nearest output.
+4. **Cut at Switzerland's border, not at the grid's coverage.** `grid.raw` is
+   the v2 composite: swissALTI3D reaches ~3 km past the border and the
+   Mapterhorn fill covers the rest. The output is cut to the national border
+   from swisstopo's swissBOUNDARIES3D (`terrain/switzerland.geojson`, read
+   21 Dec 2026; Liechtenstein is not in it, Büsingen and Campione are holes).
+   The slope and the disc read the heights on both sides, so a Swiss slope at
+   the border is right; only the output outside is written 255. A tile with no
+   Swiss value is not written, so the Worker answers 204; a tile across the
+   border is written whole, 255 on the foreign side.
+
+#### Build and publish
+
+```bash
+./scripts/build-terrain.sh          # if work/terrain/grid.raw is not already there
+./scripts/build-terrain-msa.sh
+(cd worker && npx wrangler deploy)  # once: the /terrain-msa/ route
+./scripts/upload.sh
+./scripts/verify.sh
+```
+
+On a VM, `./scripts/vm-build.sh terrain-msa` does the lot bar the Worker
+deploy, building the elevation grid first if the box has no `grid.raw`; as for
+the class tiles, that grid is input only and its staged tiles are dropped
+before the upload.
+
+`build-terrain-msa.sh` reprojects the border with `ogr2ogr` and rasterises it
+with `gdal_rasterize` onto the 10 m output grid over the border's box (a cell
+is Swiss when its centre is inside), computes the plane over that box, warps it
+`-r near` with an alpha band as the class build does, and cuts the tiles; every
+pixel the warp does not cover leaves as 255, never 0. Every stage resumes,
+and a stage whose output is older than its inputs (the border, `grid.raw`, the
+mask, the plane) is redone; `FORCE_TERRAIN_MSA=1` redoes them all. The
+intermediates live in `work/terrain-msa/<version>/`, so a version bump starts
+afresh. Estimated, not yet measured: ~0.8 GB each
+for the mask and the plane, ~5 GB of Mercator rasters, a few hundred MB of
+tiles, and about 4.4 s of percentile per million Swiss outputs on one core —
+~30 minutes for Switzerland (`classify_msa.py --benchmark` times the box it
+runs on, and the build prints it first). The cutter logs the tile count and
+bytes per tile for each zoom.
+
+`upload.sh` syncs the PNGs to `terrain-msa/<version>/` as `image/png`,
+immutable, with `--delete` confined to that prefix, and copies `tiles.json`
+last with the one-hour TTL. Bump `TERRAIN_MSA_VERSION` for any change to the
+contract, the disc, the percentile or the border.
+
+`verify.sh` checks the descriptor against `terrain_msa.py`, decodes every
+pixel of three Swiss z14 tiles (Lake Neuchâtel, Zermatt, the Eiger's north
+face), and compares the probed pixel with the percentile **recomputed from the
+live elevation tiles** through the same kernel. It checks that a z14 tile
+across the border near Chiasso reads no data 1.2 km inside Italy, and that
+Chamonix, Innsbruck, Vaduz and z11 answer 204. `TERRAIN_MSA=0 ./scripts/verify.sh`
+skips the section.
 
 ### Coverage, and what is honestly missing
 

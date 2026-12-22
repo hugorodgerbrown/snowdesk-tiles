@@ -236,6 +236,38 @@ fi
 : "${TERRAIN_CLASS_MIN_ZOOM:=12}"
 : "${TERRAIN_CLASS_MAX_ZOOM:=14}"
 
+# --- Terrain-MSA tileset (SNOW-1722) -----------------------------------------
+#
+# A fourth set of objects, also derived from the elevation grid: for Swiss
+# ground, the 85th-percentile slope within a 40 m disc of each point, one grey
+# byte per pixel, at the class tiles' zooms. As with the class tiles the
+# encoding lives in scripts/terrain_msa.py and is published in tiles.json.
+
+# Version segment in the MSA tile URLs, for the same reason as
+# TERRAIN_CLASS_VERSION. This set was born versioned: every version, v1
+# included, lives under terrain-msa/<version>/ in the bucket. Bump it for any
+# change to the contract, the disc, the percentile or the border.
+: "${TERRAIN_MSA_VERSION:=v1}"
+
+# Subdirectory of DIST_DIR, and the bucket prefix.
+: "${TERRAIN_MSA_DIR:=terrain-msa}"
+
+# The border mask, the MSA plane and the warped Mercator rasters: a few GB on
+# top of TERRAIN_WORK_DIR, disposable once the tiles are published. One per
+# version, so a version bump never reuses the last version's planes.
+: "${TERRAIN_MSA_WORK_DIR:=work/terrain-msa/${TERRAIN_MSA_VERSION}}"
+
+# Zoom levels built. NOT a free choice, as for the class tiles: the Worker
+# answers 204 outside z12-14 and terrain_msa.py publishes the same range.
+# tests/test_config.py pins the defaults to the other two.
+: "${TERRAIN_MSA_MIN_ZOOM:=12}"
+: "${TERRAIN_MSA_MAX_ZOOM:=14}"
+
+# Switzerland's national border, from swisstopo's swissBOUNDARIES3D, committed
+# so a build is reproducible. The output is cut to it; the disc still reads
+# the heights beyond it.
+: "${TERRAIN_MSA_OUTLINE:=terrain/switzerland.geojson}"
+
 # --- 3-D map elevation copy (SNOW-1444) -------------------------------------
 #
 # Our own copy of Mapterhorn's Terrarium WebP tiles, clipped to Snowdesk's
@@ -317,5 +349,7 @@ export TERRAIN_MAPTERHORN_BBOX TERRAIN_DEM_VERSION TERRAIN_MAPTERHORN_ATTRIBUTIO
 export TERRAIN_MAPTERHORN_COVERAGE TERRAIN_REFERENCE_VERSION TERRAIN_COMPARE_SEED
 export TERRAIN_CLASS_VERSION TERRAIN_CLASS_DIR TERRAIN_CLASS_WORK_DIR
 export TERRAIN_CLASS_MIN_ZOOM TERRAIN_CLASS_MAX_ZOOM
+export TERRAIN_MSA_VERSION TERRAIN_MSA_DIR TERRAIN_MSA_WORK_DIR
+export TERRAIN_MSA_MIN_ZOOM TERRAIN_MSA_MAX_ZOOM TERRAIN_MSA_OUTLINE
 export DEM_SOURCE_ORIGIN DEM_AREA DEM_MAX_ZOOM DEM_DIR DEM_DOWNLOAD_THREADS
 export OSM_SOURCE_ORIGIN OSM_EXTRACT OSM_BACKUP_DIR OSM_MIN_FREE_GB

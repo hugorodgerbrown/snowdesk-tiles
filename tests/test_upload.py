@@ -35,8 +35,14 @@ esac
 """
 
 
-def run_upload(tmp_path: Path, failed_passes: int) -> subprocess.CompletedProcess[str]:
-    """Run upload.sh over a staged terrain tree, failing the first syncs."""
+def run_upload(
+    tmp_path: Path, failed_passes: int, msa_descriptor: bool | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run upload.sh over a staged terrain tree, failing the first syncs.
+
+    ``msa_descriptor`` stages dist/terrain-msa too (SNOW-1722), with or
+    without its tiles.json; None leaves it unstaged.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, body in (("aws", FAKE_AWS), ("sleep", "#!/bin/bash\n")):
@@ -47,6 +53,12 @@ def run_upload(tmp_path: Path, failed_passes: int) -> subprocess.CompletedProces
     terrain.mkdir(parents=True)
     (terrain / "2097.s16").write_bytes(b"\0\0")
     (terrain.parent / "grid.json").write_text("{}")
+    if msa_descriptor is not None:
+        msa = tmp_path / "dist" / "terrain-msa" / "14" / "8544"
+        msa.mkdir(parents=True)
+        (msa / "5827.png").write_bytes(b"png")
+        if msa_descriptor:
+            (msa.parents[1] / "tiles.json").write_text("{}")
     (tmp_path / "fail").write_text(str(failed_passes))
     env = {
         **os.environ,
@@ -114,3 +126,30 @@ def test_every_line_the_cli_prints_is_stamped(tmp_path: Path) -> None:
     assert any("upload: " in line for line in cli_lines)
     for line in cli_lines:
         assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d upload", line), line
+
+
+def test_msa_tiles_go_to_their_version_prefix_before_tiles_json(
+    tmp_path: Path,
+) -> None:
+    result = run_upload(tmp_path, failed_passes=0, msa_descriptor=True)
+
+    assert result.returncode == 0, result.stderr
+    made = calls(tmp_path)
+    sync = next(i for i, call in enumerate(made) if "/terrain-msa/v1 " in call)
+    descriptor = next(
+        i for i, call in enumerate(made) if "/terrain-msa/v1/tiles.json " in call
+    )
+    assert made[sync].startswith("s3 sync")
+    assert "--delete" in made[sync]
+    assert "--content-type image/png" in made[sync]
+    assert made[descriptor].startswith("s3 cp")
+    assert "--content-type application/json" in made[descriptor]
+    assert descriptor > sync
+
+
+def test_msa_tiles_without_tiles_json_are_refused(tmp_path: Path) -> None:
+    result = run_upload(tmp_path, failed_passes=0, msa_descriptor=False)
+
+    assert result.returncode != 0
+    assert "terrain-msa has no tiles.json" in result.stderr
+    assert not any("terrain-msa" in call for call in calls(tmp_path))
