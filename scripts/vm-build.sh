@@ -26,19 +26,15 @@
 # Not `curl ... | bash`: the prompts below read from stdin, which that form has
 # already given to the script itself.
 #
-# Credentials, in order of preference:
+# Credentials: it asks for the three R2 values, one prompt each, and you paste
+# them from the 1Password item "CloudFlare R2 - Snowdesk" (README, "Run a build
+# on a VM"). That is the one method. There is deliberately no 1Password CLI or
+# service-account route on the VM: a service account cannot read the Private
+# vault the item lives in, and two ways to answer one prompt confused the
+# person running it. (Values already in the environment are used as they are,
+# so a re-exec or CI never prompts twice.)
 #
-#   1. Already in the environment (CI, say): used as they are.
-#   2. A 1Password service account token. It asks for one first; paste it and
-#      the script installs the 1Password CLI and resolves the R2 values from
-#      .env.1password itself (scripts/op-env.sh), so one secret crosses to the
-#      box instead of three. A service account cannot read a Private vault, so
-#      the item must sit in a vault the account is granted; point OP_ENV_FILE
-#      at a references file for that vault if it is not the one in
-#      .env.1password.
-#   3. Press Enter at that prompt and it asks for the three R2 values instead.
-#
-# All prompts read with -s rather than taking values on the command line, so
+# The prompts read with -s rather than taking values on the command line, so
 # they stay out of shell history and the process table.
 #
 # Use an R2 token scoped to Object Read & Write, and destroy the VM when the
@@ -93,7 +89,7 @@ source scripts/config.sh
 source scripts/failure.sh
 stage "reading the R2 credentials" \
     "A credential is missing: CLOUDFLARE_ACCOUNT_ID, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must all be set. Nothing has been built or uploaded." \
-    "Paste the three exports from the run sheet's step 5 into this window, then run the same command again."
+    "Run the same command again and paste the three values from the 1Password item \"CloudFlare R2 - Snowdesk\" when asked (README, \"Run a build on a VM\")."
 
 # Prompt rather than take these on the command line: an inline assignment lands
 # in shell history and is visible in the process table to anything else on the
@@ -108,56 +104,14 @@ prompt_secret() {
     export "$name=$value"
 }
 
-# The 1Password CLI, from 1Password's own apt repository, verified with their
-# signing key — the steps in their Linux install guide.
-install_op_cli() {
-    if command -v op >/dev/null 2>&1; then return; fi
-    command -v apt-get >/dev/null 2>&1 || {
-        log "error: install the 1Password CLI (op) yourself on a non-Debian host" >&2
-        exit 1
-    }
-    log "==> installing the 1Password CLI"
-    local arch key=/usr/share/keyrings/1password-archive-keyring.gpg
-    local policy=AC2D62742012EA22
-    arch=$(dpkg --print-architecture)
-    sudo apt-get update -qq
-    sudo apt-get install -y -qq curl gpg
-    curl -fsS https://downloads.1password.com/linux/keys/1password.asc \
-        | sudo gpg --batch --yes --dearmor --output "$key"
-    echo "deb [arch=${arch} signed-by=${key}] https://downloads.1password.com/linux/debian/${arch} stable main" \
-        | sudo tee /etc/apt/sources.list.d/1password.list >/dev/null
-    sudo mkdir -p "/etc/debsig/policies/${policy}" "/usr/share/debsig/keyrings/${policy}"
-    curl -fsS https://downloads.1password.com/linux/debian/debsig/1password.pol \
-        | sudo tee "/etc/debsig/policies/${policy}/1password.pol" >/dev/null
-    curl -fsS https://downloads.1password.com/linux/keys/1password.asc \
-        | sudo gpg --batch --yes --dearmor --output "/usr/share/debsig/keyrings/${policy}/debsig.gpg"
-    sudo apt-get update -qq
-    sudo apt-get install -y -qq 1password-cli
-}
-
-r2_names=(CLOUDFLARE_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY)
-r2_missing=0
-for name in "${r2_names[@]}"; do [ -n "${!name:-}" ] || r2_missing=1; done
-if [ "$r2_missing" = 1 ] && [ -z "${SNOWDESK_OP_RUN:-}" ] && [ "${USE_1PASSWORD:-1}" != "0" ]; then
-    if [ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then
-        printf '1Password service account token (Enter to type the R2 values instead): ' >&2
-        read -rs OP_SERVICE_ACCOUNT_TOKEN
-        printf '\n' >&2
-    fi
-    if [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then
-        export OP_SERVICE_ACCOUNT_TOKEN
-        install_op_cli
-        # shellcheck source=scripts/op-env.sh
-        source scripts/op-env.sh
-        # Re-runs this script under op run, so the build and upload.sh below
-        # see the values; it does not return.
-        op_reexec "${PWD}/scripts/vm-build.sh" "${r2_names[@]}" -- "$@"
-    fi
+# The labels match the README's table, which maps each to its 1Password field.
+if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] \
+    || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+    log "==> paste the three values from the 1Password item \"CloudFlare R2 - Snowdesk\" (nothing is echoed)" >&2
 fi
-
-prompt_secret CLOUDFLARE_ACCOUNT_ID "Cloudflare account ID"
-prompt_secret AWS_ACCESS_KEY_ID     "R2 access key ID"
-prompt_secret AWS_SECRET_ACCESS_KEY "R2 secret access key"
+prompt_secret CLOUDFLARE_ACCOUNT_ID "Cloudflare account ID (Account ID, R2 section)"
+prompt_secret AWS_ACCESS_KEY_ID     "R2 access key ID (Access Key ID, R2 API - Account Token)"
+prompt_secret AWS_SECRET_ACCESS_KEY "R2 secret access key (Secret Access Key, R2 API - Account Token)"
 
 # The AWS CLI does not come from apt. Ubuntu 24.04 — the image the runbook
 # tells you to pick — has no `awscli` candidate at all, and the v1 that older
@@ -244,7 +198,7 @@ fi
 # ~10 GB (estimated): it covers Switzerland only, at one byte a 10 m cell.
 stage "checking the disk" \
     "This server's disk is too small for the build. Nothing has been built or uploaded." \
-    "Free space (df -h /) or rebuild on a bigger server: the run sheet names the type."
+    "Free space (df -h /) or rebuild on a bigger server: the table in the README's \"Run a build on a VM\" names the type."
 need_gb=100
 [ "$target" = "terrain" ] && need_gb=400
 [ "$target" = "terrain-class" ] && need_gb=525

@@ -42,7 +42,7 @@ entry) lives in `snowdesk-data-pipeline` under SNOW-242.
 | `scripts/build.sh` | Runs the three above to assemble `dist/`. |
 | `scripts/upload.sh` | Publishes `dist/` to R2 with per-class Content-Type and Cache-Control. A sync R2 throttles is retried (adaptive CLI retries, then up to three passes) before `grid.json` or `tiles.json` goes up. |
 | `scripts/setup-bucket.sh` | One-time bucket creation. |
-| `scripts/vm-build.sh` | Builds the archive on a throwaway VM and uploads it to R2. `terrain` compares Swiss heights with the live grid before it uploads. |
+| `scripts/vm-build.sh` | **The one way to build and publish a tileset**: runs a target's build on a throwaway VM and uploads it to R2. See [Run a build on a VM](#run-a-build-on-a-vm). `terrain` compares Swiss heights with the live grid before it uploads. |
 | `scripts/terrain_grid.py` | The terrain grid's geometry and encoding. The contract with SNOW-917. |
 | `scripts/fetch_swissalti3d.py` | Lists the swissALTI3D squares over a box, from swisstopo's STAC API. |
 | `scripts/cut_terrain_tiles.py` | Cuts the warped raster into skirted Int16 tiles, and writes `grid.json`. |
@@ -167,18 +167,95 @@ Both halves must sit on the same hostname. The Django CSP derives a single
 second hostname would need a Django change and reintroduce exactly the drift
 that derivation exists to prevent.
 
+## Run a build on a VM
+
+**This is the one way to build and publish any of the big tilesets.** Every
+target (the basemap, the elevation grid, the terrain-class tiles, the
+terrain-MSA tiles and the 3-D elevation copy) runs the same way: on a throwaway
+Hetzner server, with `vm-build.sh` and the target's name. The sections further
+down explain what each target builds. They do not describe another way to run it.
+
+| Target | Server type (Ubuntu 24.04) | Disk it asks for | Expect |
+|---|---|---|---|
+| `basemap` | CX43 (8 vCPU, 16 GB, 160 GB) | 100 GB | 1–2 h |
+| `terrain` | CPX62 (16 vCPU, 32 GB, 640 GB) | 400 GB | ~10 h: ~7 h to build the grid, ~2.5 h to upload it |
+| `terrain-class` | CPX62 | 525 GB | ~10 h: the grid (~7 h, not uploaded), then ~3 h |
+| `terrain-msa` | CPX62 | 410 GB | ~8 h: the grid (~7 h, not uploaded), then ~1 h (estimate) |
+| `dem <version>` | Any small plan plus a 100 GB Volume, run from the Volume | 80 GB | 1–2 h |
+
+The timings come from the run of 19–22 November 2026 on a CPX62. `terrain-class`
+and `terrain-msa` rebuild the elevation grid first, because a fresh server has
+none. The grid is input only and is not uploaded again. Hetzner bills by the
+hour, so a CPX62 for ten hours costs about €2.
+
+### Before you start: on your laptop
+
+1. **If the target is new to the Worker, deploy the Worker.** That means the
+   first `terrain-msa` build, or any change under `worker/`:
+
+   ```bash
+   cd snowdesk-tiles && git pull
+   (cd worker && npx wrangler deploy)
+   ```
+
+   Until the tiles are uploaded, the new route answers 204, which is harmless.
+
+2. **Have the three R2 values ready.** Open the 1Password app and find the item
+   **CloudFlare R2 - Snowdesk**. You will paste three of its fields:
+
+   | Prompt on the VM | Field in 1Password |
+   |---|---|
+   | `Cloudflare account ID` | **Account ID**, in the *R2* section |
+   | `R2 access key ID` | **Access Key ID**, in the *R2 API - Account Token* section |
+   | `R2 secret access key` | **Secret Access Key**, in the *R2 API - Account Token* section |
+
+   Copy them from the app. Nothing has to be installed on the laptop or on the
+   server for this step.
+
+### On the server
+
+3. **Create the server.** console.hetzner.cloud → your project → Add Server.
+   Choose an EU location (Falkenstein, Nuremberg or Helsinki), the image
+   **Ubuntu 24.04**, the type from the table, and your SSH key. Leave the rest
+   as default.
+
+4. **Start the build inside tmux**, so it keeps running if your connection drops:
+
+   ```bash
+   ssh root@<server-ip>
+   tmux
+   git clone https://github.com/hugorodgerbrown/snowdesk-tiles.git
+   ./snowdesk-tiles/scripts/vm-build.sh <target>      # e.g. terrain-msa, or dem 2026-11
+   ```
+
+5. **Paste the three values** at the three prompts, in the order of the table
+   above. Nothing is echoed, and nothing reaches shell history. The script then
+   installs what it needs, checks the disk, builds and uploads to R2. To detach,
+   press `Ctrl-b` then `d`. To come back, run `tmux attach`.
+
+   If it stops, its last lines say which stage failed and what to do. Run the
+   same command again: it asks for the three values again and skips the stages
+   that already finished. If it fails twice at the same stage, keep the error
+   and the 20 lines above it.
+
+6. **Note the summary at the end**: tile counts and bytes per tile. A later
+   ticket may need them.
+
+7. **Delete the server**: Hetzner console → Server → Delete. The R2 credentials
+   are in its memory, and deleting the server is the cheapest way to rotate them.
+
+### Afterwards: on your laptop
+
+8. **Verify** against the live origin:
+
+   ```bash
+   cd snowdesk-tiles && git pull && ./scripts/verify.sh
+   ```
+
 ## Step 1 — Build the vector tile archive
 
-Use a cloud VM — see below. To run it locally anyway you need ~100 GB free and
-Java 21+:
-
-```bash
-JAVA_HOME=$(brew --prefix openjdk@21) ./scripts/build-extract.sh
-```
-
-On macOS, Homebrew's versioned JDKs are keg-only — installed but not symlinked
-onto `PATH` — and `/usr/bin/java` stays Apple's stub reporting "Unable to locate
-a Java Runtime", hence `JAVA_HOME`.
+Run [`vm-build.sh basemap`](#run-a-build-on-a-vm) (or no target: `basemap` is
+the default).
 
 ### Build it on a cloud VM, not your laptop
 
@@ -207,9 +284,8 @@ because Geofabrik is hosted in Germany and the 28 GB source then downloads at
 line speed. A plan twice that size is worth it if you want the build finished
 sooner.
 
-The 3-D elevation copy (`vm-build.sh dem`) needs less: ~80 GB free disk, and
-CPU and RAM barely matter. A smaller plan with a 100 GB Volume attached, and
-the build run from the Volume, will do.
+The table in [Run a build on a VM](#run-a-build-on-a-vm) gives the server
+type for every target.
 
 Note the **hourly** rate. Hetzner advertises monthly prices (about €16 for the
 8 vCPU plan in 2026) but bills by the hour, so a two-hour build costs a few
@@ -219,59 +295,8 @@ pay.
 Other providers work; they cost several times more for the same disk. Anything
 with 160 GB and 16 GB RAM will do.
 
-#### From scratch
-
-1. **Create the server.** console.hetzner.cloud → New Project → Add Server.
-   Location Falkenstein or Nuremberg, image **Ubuntu 24.04**, type **CX43**
-   (or any plan with the specs above),
-   and add your SSH key. Everything else default. It boots in under a minute.
-
-2. **Get a credential to hand.** Either a 1Password **service account token**
-   (one value; the VM resolves the rest itself), or the three R2 values:
-
-   ```bash
-   op item get "CloudFlare R2 - Snowdesk" --format json \
-       | jq -r '.fields[] | select(.label|test("Account ID|Access Key ID|Secret Access Key")) | "\(.label): \(.value)"'
-   ```
-
-   A service account cannot read a Private vault. Grant it read access to a
-   vault holding the R2 item, and if that is not the vault `.env.1password`
-   names, copy the file with the vault changed and pass it as `OP_ENV_FILE`.
-   Create a service account at 1Password → Developer → Service Accounts; a
-   read-only one scoped to that vault is enough.
-
-3. **SSH in and run the build:**
-
-   ```bash
-   ssh root@<server-ip>
-   git clone https://github.com/hugorodgerbrown/snowdesk-tiles.git
-   ./snowdesk-tiles/scripts/vm-build.sh
-   ```
-
-   It asks for the service account token first: paste it and it installs the
-   1Password CLI and resolves the R2 values from `.env.1password`. Press Enter
-   instead and it asks for the three values. Nothing is echoed or reaches shell
-   history. Then it installs Java and the AWS CLI, checks disk,
-   sizes planetiler's heap to the box, builds, and uploads to R2. Expect one to
-   two hours; run it under `tmux` if your connection is unreliable.
-
-   The AWS CLI comes from AWS's own installer rather than `apt`: Ubuntu 24.04
-   has no `awscli` package at all, so the apt line this script used to carry
-   failed on the image recommended right above.
-
-   `./scripts/vm-build.sh terrain` builds the elevation tileset instead — same
-   box, same prompts, GDAL in place of Java — and `terrain-class` and
-   `terrain-msa` the class and MSA tiles derived from it (see the terrain
-   section).
-
-4. **Destroy the server.** Hetzner console → Server → Delete. The R2 credentials
-   were in its memory, and deleting the box is the cheapest rotation there is.
-
-5. **Verify, from your laptop:**
-
-   ```bash
-   ./scripts/verify.sh
-   ```
+Follow [Run a build on a VM](#run-a-build-on-a-vm) with the target `basemap`.
+On a CX43 the basemap takes one to two hours.
 
 Only the archive is built and uploaded. The style, sprites, glyphs and raster are
 already published and unaffected — the style names the tile URL template rather
@@ -731,12 +756,8 @@ are fast by comparison. Peak disk was 56 GB in `work/terrain` alongside 3.6 GB
 of tiles. Same advice as the basemap: rent a box rather than clearing that much
 space locally. It wants disk and cores, not planetiler's 16 GB of RAM.
 
-On a VM that is one command, which installs GDAL, prompts for the R2
-credentials and publishes when the build finishes:
-
-```bash
-./scripts/vm-build.sh terrain
-```
+Run it with [`vm-build.sh terrain`](#run-a-build-on-a-vm). That runs
+`build-terrain.sh`, installing GDAL first, and then `upload.sh`.
 
 That build covered Switzerland with 43,650 squares surveyed between 2019 and
 2025 — swisstopo re-survey on a six-year cycle, so newest-per-square makes the
@@ -751,7 +772,7 @@ whether it is Jungfraujoch or Lake Geneva, so the tileset is 27,331 × 133,128 =
 `du -h` reports the same bytes as 3.4 GiB, and reading one number in one unit
 against the other is how this figure came to be written down two different ways.
 
-While iterating, build one region — a 66 km² box around Zermatt runs end to end
+**Development only.** While iterating on the pipeline, build one region — a 66 km² box around Zermatt runs end to end
 in 22 seconds, which makes it a cheap way to prove the whole pipeline before
 committing to the full download:
 
@@ -851,18 +872,11 @@ Three decisions that are not visible in the output:
 
 #### Build and publish
 
-```bash
-./scripts/build-terrain.sh          # if work/terrain/grid.raw is not already there
-./scripts/build-terrain-class.sh
-(cd worker && npx wrangler deploy)  # once: the /terrain-class/ route
-./scripts/upload.sh
-./scripts/verify.sh
-```
-
-On a VM, `./scripts/vm-build.sh terrain-class` does the lot bar the Worker
-deploy, building the elevation grid first if the box has no `grid.raw`. That
-grid is used as input only: its staged tiles are dropped before the upload, so
-a class build never replaces the live elevation grid.
+Run [`vm-build.sh terrain-class`](#run-a-build-on-a-vm). On the server it runs
+`build-terrain.sh` (when there is no `grid.raw` yet), then
+`build-terrain-class.sh`, then `upload.sh`. The elevation grid is used as input
+only: its staged tiles are dropped before the upload, so a class build never
+replaces the live elevation grid.
 
 Every stage resumes; `FORCE_TERRAIN_CLASS=1` redoes them. Sizing is an
 estimate until the first full build reports it: ~10.6 GB of class planes and
@@ -931,18 +945,11 @@ Four decisions behind it:
 
 #### Build and publish
 
-```bash
-./scripts/build-terrain.sh          # if work/terrain/grid.raw is not already there
-./scripts/build-terrain-msa.sh
-(cd worker && npx wrangler deploy)  # once: the /terrain-msa/ route
-./scripts/upload.sh
-./scripts/verify.sh
-```
-
-On a VM, `./scripts/vm-build.sh terrain-msa` does the lot bar the Worker
-deploy, building the elevation grid first if the box has no `grid.raw`; as for
-the class tiles, that grid is input only and its staged tiles are dropped
-before the upload.
+Run [`vm-build.sh terrain-msa`](#run-a-build-on-a-vm). Deploy the Worker first
+the first time, for the `/terrain-msa/` route. On the server the script runs
+`build-terrain.sh` (when there is no `grid.raw` yet), then
+`build-terrain-msa.sh`, then `upload.sh`. As with the class tiles, the elevation
+grid is input only, and its staged tiles are dropped before the upload.
 
 `build-terrain-msa.sh` reprojects the border with `ogr2ogr` and rasterises it
 with `gdal_rasterize` onto the 10 m output grid over the border's box (a cell
@@ -1047,21 +1054,9 @@ first two together).
 
 ### Build, publish and verify
 
-On a throwaway VM, like the vector build — `vm-build.sh` installs the pmtiles
-CLI, runs `build-dem.sh` and then `upload.sh`:
-
-```bash
-./scripts/vm-build.sh dem 2026-11
-```
-
-Or by hand, with the pmtiles CLI on `PATH`:
-
-```bash
-./scripts/build-dem.sh 2026-11                              # → dist/dem/2026-11/
-./scripts/upload.sh                                         # publishes every dist/dem/*/
-cd worker && npx wrangler deploy && cd ..                   # once, for the /dem/ route
-DEM_VERSION=2026-11 ./scripts/verify.sh
-```
+Run [`vm-build.sh dem 2026-11`](#run-a-build-on-a-vm). It installs the
+pmtiles CLI, runs `build-dem.sh` and then `upload.sh`. Verify with
+`DEM_VERSION=2026-11 ./scripts/verify.sh`.
 
 Name the version after the month it was cut. Every archive resumes: one already
 in `dist/` is kept unless `FORCE_DEM=1`. `upload.sh` will not replace a version
