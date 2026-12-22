@@ -17,8 +17,8 @@
 # resolved; a value already set is never replaced by the stored one. op
 # resolves the op:// references at launch and hands the values to that one
 # process: nothing is written to disk and nothing reaches shell history. On a
-# laptop the desktop app unlocks it (Touch ID); on a VM, OP_SERVICE_ACCOUNT_TOKEN
-# does (see vm-build.sh).
+# laptop the desktop app unlocks it (Touch ID). vm-build.sh does not use this:
+# on a VM the three R2 values are pasted at its prompts.
 #
 # Settings:
 #     OP_ENV_FILE=path    the references to resolve (default .env.1password)
